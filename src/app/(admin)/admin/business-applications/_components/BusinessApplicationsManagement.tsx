@@ -168,7 +168,8 @@ function ApplicationDetail({
                   <Building2 className="w-4 h-4 text-slate-400" /> Request
                 </h3>
                 <Detail label="Company" value={app.business.name} />
-                <Detail label="Brand preference" value={app.business.brand_preference ?? "Any suitable brand"} />
+                {/* Asked on the form only until the product picker replaced it. */}
+                {app.business.brand_preference && <Detail label="Brand preference" value={app.business.brand_preference} />}
                 {/* Applications from the old wholesale form also carry these. */}
                 {app.business.type_label && <Detail label="Type" value={app.business.type_label} />}
                 {app.business.trade_license_number && <Detail label="Trade licence no." value={app.business.trade_license_number} mono />}
@@ -212,9 +213,34 @@ function ApplicationDetail({
               </section>
             </div>
 
+            {!!app.products?.length && (
+              <section className="rounded-xl ring-1 ring-slate-200 p-4">
+                <h3 className="font-semibold text-slate-900 mb-2">Interested products ({app.products.length})</h3>
+                <ul className="divide-y divide-slate-100">
+                  {app.products.map((p, i) => (
+                    <li key={`${p.id ?? "gone"}-${i}`} className="flex items-center justify-between gap-3 py-1.5">
+                      <span className="text-slate-800">{p.name}</span>
+                      {p.slug ? (
+                        <a
+                          href={`/products/${p.slug}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-primary hover:underline shrink-0"
+                        >
+                          View <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="text-xs text-slate-400 shrink-0">No longer in the shop</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {app.business.interested_in && (
               <section className="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-4">
-                <h3 className="font-semibold text-slate-900 mb-1">Interested products</h3>
+                <h3 className="font-semibold text-slate-900 mb-1">{app.products?.length ? "Other items or details" : "Interested products"}</h3>
                 <p className="text-slate-700 whitespace-pre-line">{app.business.interested_in}</p>
               </section>
             )}
@@ -400,7 +426,7 @@ export function BusinessApplicationsManagement({
           <th className={`${th} w-12 text-center`}>#</th>
           <th className={th}>Business</th>
           <th className={th}>Contact</th>
-          <th className={th}>Brand</th>
+          <th className={th}>Products</th>
           <th className={th}>Status</th>
           <th className={th}>Applied</th>
           <th className={`${th} text-right`}>
@@ -435,7 +461,9 @@ export function BusinessApplicationsManagement({
                     <div className="text-slate-800">{a.contact.name}</div>
                     <div className="text-xs text-slate-500 font-mono">{a.contact.phone}</div>
                   </td>
-                  <td className={`${td} text-slate-600`}>{a.business.brand_preference ?? "Any brand"}</td>
+                  <td className={`${td} text-slate-600`}>
+                    {a.products_count ? `${a.products_count} product${a.products_count === 1 ? "" : "s"}` : "—"}
+                  </td>
                   <td className={td}>
                     <Badge tone={st.tone}>{st.label}</Badge>
                   </td>

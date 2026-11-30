@@ -376,6 +376,10 @@ export interface BusinessApplication {
     email: string | null;
     alternate_phone: string | null;
   };
+  /** In the list. */
+  products_count?: number;
+  /** Picked from the shop (detail only). `slug` is null once the product is deleted; `name` is as it was when requested. */
+  products?: { id: number | null; name: string; slug: string | null }[];
   message: string | null;
   documents_count?: number;
   documents?: BusinessApplicationDocument[];

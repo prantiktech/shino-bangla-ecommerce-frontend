@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { CheckCircle2, FileText, Loader2, Paperclip, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { getBrandsAction } from "@/app/(user)/actions/brands";
+import { ProductPicker, type PickedProduct } from "./ProductPicker";
 
 const EMAIL = /^\S+@\S+\.\S+$/;
 const BD_MOBILE = /^01[3-9]\d{8}$/;
@@ -102,21 +102,13 @@ function FilePicker({ id, files, onChange, error }: { id: string; files: File[];
 
 export function BusinessApplicationForm() {
   const { user } = useAuth();
-  const [brands, setBrands] = useState<{ id: number; name: string }[]>([]);
-
-  // Loaded here rather than on the server so the page itself stays static and instant.
-  useEffect(() => {
-    getBrandsAction().then((res) => {
-      if (res.success) setBrands(res.data.map((b) => ({ id: b.id, name: b.name })));
-    });
-  }, []);
+  const [products, setProducts] = useState<PickedProduct[]>([]);
   const [form, setForm] = useState({
     contact_name: "",
     business_name: "",
     email: "",
     phone: "",
     interested_in: "",
-    brand_id: "",
     message: "",
     website: "",
   });
@@ -151,7 +143,7 @@ export function BusinessApplicationForm() {
     if (!form.contact_name.trim()) e.contact_name = "Enter your name.";
     if (!BD_MOBILE.test(cleanPhone(form.phone))) e.phone = "Enter a valid mobile number (01XXXXXXXXX).";
     if (form.email.trim() && !EMAIL.test(form.email.trim())) e.email = "Enter a valid email address.";
-    if (!form.interested_in.trim()) e.interested_in = "List the products you need.";
+    if (products.length === 0 && !form.interested_in.trim()) e.interested_in = "Pick at least one product or describe what you need.";
     return e;
   };
 
@@ -169,8 +161,8 @@ export function BusinessApplicationForm() {
     if (form.business_name.trim()) fd.append("business_name", form.business_name.trim());
     if (form.email.trim()) fd.append("email", form.email.trim());
     fd.append("phone", cleanPhone(form.phone));
-    fd.append("interested_in", form.interested_in.trim());
-    if (form.brand_id) fd.append("brand_id", form.brand_id);
+    products.forEach((p) => fd.append("product_ids[]", String(p.id)));
+    if (form.interested_in.trim()) fd.append("interested_in", form.interested_in.trim());
     if (form.message.trim()) fd.append("message", form.message.trim());
     attachments.forEach((f) => fd.append("attachments[]", f));
     // Spam trap: real visitors never fill it in.
@@ -287,33 +279,42 @@ export function BusinessApplicationForm() {
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="q-products">Interested products</Label>
-        <textarea
+        <label htmlFor="q-products" className="text-sm font-semibold text-slate-800">
+          Interested products
+        </label>
+        <p className="text-xs text-slate-500">Search our shop and pick the products you need, or describe them in the box below.</p>
+        <ProductPicker
           id="q-products"
+          picked={products}
+          onChange={(next) => {
+            setProducts(next);
+            if (next.length && errors.interested_in) {
+              setErrors((prev) => {
+                const rest = { ...prev };
+                delete rest.interested_in;
+                return rest;
+              });
+            }
+          }}
+          error={errors.product_ids}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="q-details" optional>
+          Other items or details
+        </Label>
+        <textarea
+          id="q-details"
           value={form.interested_in}
           onChange={set("interested_in")}
-          placeholder="List the items, quantity and any specification details"
-          rows={4}
+          placeholder="Items not in the shop, quantities and any specification details"
+          rows={3}
           maxLength={2000}
           aria-invalid={!!errors.interested_in}
           className={textarea}
         />
         <FieldError message={errors.interested_in} />
-      </div>
-
-      <div className="space-y-1.5">
-        <Label htmlFor="q-brand" optional>
-          Brand preference
-        </Label>
-        <select id="q-brand" value={form.brand_id} onChange={set("brand_id")} aria-invalid={!!errors.brand_id} className={`${input} font-medium`}>
-          <option value="">Any suitable brand</option>
-          {brands.map((b) => (
-            <option key={b.id} value={String(b.id)}>
-              {b.name}
-            </option>
-          ))}
-        </select>
-        <FieldError message={errors.brand_id} />
       </div>
 
       <div className="space-y-1.5">
