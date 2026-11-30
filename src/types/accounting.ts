@@ -1,338 +1,247 @@
 /**
- * Accounting Module Types (ACCOUNTING_API.md)
- * Every money field is integer poisha (100 = ৳1.00).
- * Every rate/margin/change field ending in `_bp` is basis points (100 bp = 1%).
+ * Accounting page types, matching the backend's ACCOUNTING_API.md.
+ * Money is integer poisha (100 = ৳1). Fields ending in `_percent` are ready-to-show
+ * percentages with one decimal (57.4 = 57.4%), or null when there is nothing to divide by.
  */
 
 export type AccountingPreset =
   | "today"
   | "yesterday"
   | "this_week"
+  | "last_week"
   | "last_7_days"
   | "this_month"
   | "last_month"
-  | "this_quarter"
+  | "last_30_days"
   | "this_year"
-  | "all_time"
-  | "custom";
+  | "last_year"
+  | "all_time";
 
-export type AccountingBasis = "accrual" | "cash";
+/** When an order counts as a sale: the day it was delivered (default) or the day it was placed. */
+export type AccountingBasis = "delivered" | "placed";
 
-export type AccountingGroupBy = "day" | "week" | "month" | "year";
+export type AccountingGroup = "day" | "week" | "month" | "year";
 
-export type AccountingBreakdownDimension =
+export type AccountingBreakdownBy =
   | "product"
   | "category"
-  | "brand"
   | "payment_method"
-  | "courier"
   | "source"
-  | "customer_group"
+  | "district"
   | "expense_category";
 
-export type AccountingBreakdownSort =
-  | "profit"
-  | "revenue"
-  | "cost"
-  | "margin"
-  | "quantity";
-
-export type ExpensePaymentMethod =
-  | "cash"
-  | "bank"
-  | "bkash"
-  | "nagad"
-  | "rocket"
-  | "card"
-  | "other";
+export type AccountingBreakdownSort = "sales" | "profit" | "cost" | "quantity" | "orders";
 
 export interface AccountingPeriod {
-  preset: AccountingPreset | string;
-  label: string;
   from: string;
   to: string;
-  previous_from?: string | null;
-  previous_to?: string | null;
+  days: number;
+  basis: AccountingBasis;
+  preset: AccountingPreset | null;
 }
 
-export interface AccountingCardValue {
-  label: string;
-  amount: number; // poisha
-  previous_amount?: number; // poisha
-  change_amount?: number; // poisha
-  change_bp?: number | null; // basis points (e.g. 1250 = +12.5%, null when previous was 0)
-  direction?: "up" | "down" | "flat";
+export interface AccountingFigure {
+  value: number | null;
+  previous: number | null;
+  change: number | null;
+  change_percent: number | null;
+}
+
+export type AccountingFigureKey =
+  | "orders"
+  | "items_sold"
+  | "gross_sales"
+  | "discounts"
+  | "net_sales"
+  | "delivery_income"
+  | "refunds"
+  | "revenue"
+  | "vat_collected"
+  | "customers_paid"
+  | "cost_of_goods"
+  | "gross_profit"
+  | "gross_margin_percent"
+  | "courier_charges"
+  | "expenses"
+  | "operating_costs"
+  | "net_profit"
+  | "net_margin_percent"
+  | "average_order_value"
+  | "average_profit_per_order"
+  | "average_net_profit_per_order";
+
+export interface AccountingMissingCosts {
+  lines: number;
+  sales: number;
+  share_percent?: number | null;
 }
 
 export interface AccountingSummaryResponse {
   period: AccountingPeriod;
-  basis: AccountingBasis;
-  cards: {
-    gross_sales: AccountingCardValue;
-    discounts: AccountingCardValue;
-    returns_and_refunds: AccountingCardValue;
-    net_sales: AccountingCardValue;
-    shipping_Subsidy?: AccountingCardValue;
-    shipping_subsidy?: AccountingCardValue;
-    cost_of_goods_sold: AccountingCardValue;
-    gross_profit: AccountingCardValue;
-    courier_fees: AccountingCardValue;
-    other_expenses: AccountingCardValue;
-    operating_expenses: AccountingCardValue;
-    net_profit: AccountingCardValue;
-    vat_collected: AccountingCardValue;
-  };
-  rates: {
-    gross_margin_bp: number;
-    net_margin_bp: number;
-    expense_ratio_bp: number;
-    discount_rate_bp: number;
-    return_rate_bp: number;
-  };
-  counts: {
-    orders: number;
-    items_sold: number;
-    average_order_value: number;
-    returned_orders: number;
-    refund_count: number;
-    expense_entries: number;
-  };
-  warnings: {
-    items_without_cost: number;
-    items_without_cost_revenue: number;
-    shipments_without_courier_fee: number;
-    note: string | null;
-  };
+  previous_period: AccountingPeriod | null;
+  figures: Record<AccountingFigureKey, AccountingFigure>;
+  missing_costs: AccountingMissingCosts;
 }
 
-export interface AccountingTimelinePoint {
-  bucket: string;
-  label: string;
+export interface AccountingTimelineValues {
   orders: number;
-  gross_sales: number;
-  discounts: number;
-  returns: number;
   net_sales: number;
-  cogs: number;
+  revenue: number;
+  cost_of_goods: number;
   gross_profit: number;
-  courier_fees: number;
-  other_expenses: number;
-  operating_expenses: number;
+  courier_charges: number;
+  expenses: number;
   net_profit: number;
-  vat_collected: number;
+}
+
+export interface AccountingTimelinePoint extends AccountingTimelineValues {
+  /** The bucket's start date; unique, use it as the key. */
+  period: string;
+  label: string;
+  from: string;
+  to: string;
 }
 
 export interface AccountingTimelineResponse {
   period: AccountingPeriod;
-  basis: AccountingBasis;
-  group_by: AccountingGroupBy;
+  group: AccountingGroup;
   points: AccountingTimelinePoint[];
-  totals: {
-    orders: number;
-    gross_sales: number;
-    discounts: number;
-    returns: number;
-    net_sales: number;
-    cogs: number;
-    gross_profit: number;
-    courier_fees: number;
-    other_expenses: number;
-    operating_expenses: number;
-    net_profit: number;
-    vat_collected: number;
-  };
+  totals: AccountingTimelineValues;
 }
 
-export interface AccountingBreakdownRow {
-  key: string | number;
-  name: string;
-  code?: string | null;
-  color?: string | null;
+/** A row of a sales breakdown (by product, category, payment method, source or district). */
+export interface AccountingSalesRow {
+  key: string | number | null;
+  label: string;
   orders?: number;
-  shipments?: number;
-  delivered?: number;
-  returned?: number;
-  entries?: number;
   quantity?: number;
-  gross_sales?: number;
-  discounts?: number;
-  returns?: number;
-  net_sales?: number;
-  cogs?: number;
-  gross_profit?: number;
-  margin_bp?: number;
-  items_without_cost?: number;
-  collected?: number;
-  due?: number;
-  collection_rate_bp?: number;
-  courier_fees?: number;
-  shipping_charged?: number;
-  shipping_subsidy?: number;
-  cod_collected?: number;
-  cod_pending?: number;
-  amount?: number;
-  share_bp: number;
+  sales: number;
+  cost: number;
+  profit: number;
+  margin_percent: number | null;
+  share_percent: number | null;
 }
 
-export interface AccountingBreakdownResponse {
+/** A row of the expense-category breakdown. */
+export interface AccountingExpenseRow {
+  key: number | null;
+  label: string;
+  count: number;
+  amount: number;
+  share_percent: number | null;
+}
+
+export interface AccountingSalesBreakdown {
   period: AccountingPeriod;
-  basis: AccountingBasis;
-  dimension: AccountingBreakdownDimension;
+  by: Exclude<AccountingBreakdownBy, "expense_category">;
+  /** `goods_sales` (product, category) or `revenue` (payment method, source, district). */
+  measure: "goods_sales" | "revenue";
   sort: AccountingBreakdownSort;
-  rows: AccountingBreakdownRow[];
-  others: AccountingBreakdownRow | null;
-  totals: Record<string, number>;
+  rows: AccountingSalesRow[];
+  others: (Omit<AccountingSalesRow, "key" | "label"> & { rows: number }) | null;
+  totals: { orders: number; quantity: number; sales: number; cost: number; profit: number };
 }
 
-export interface AccountingCollectionResponse {
+export interface AccountingExpenseBreakdown {
   period: AccountingPeriod;
-  collected: {
-    total: number;
-    by_method: Array<{
+  by: "expense_category";
+  measure: "expenses";
+  rows: AccountingExpenseRow[];
+  others: (Omit<AccountingExpenseRow, "key" | "label"> & { rows: number }) | null;
+  totals: { count: number; amount: number };
+}
+
+export type AccountingBreakdownResponse = AccountingSalesBreakdown | AccountingExpenseBreakdown;
+
+export interface AccountingCashResponse {
+  period: AccountingPeriod;
+  sales: {
+    billed: number;
+    collected: number;
+    due: number;
+    by_payment_method: Array<{
       method: string;
       label: string;
-      payments: number;
-      amount: number;
-    }>;
-  };
-  refunded_cash: number;
-  net_cash_collected: number;
-  cod: {
-    expected: number;
-    delivered_collected: number;
-    in_transit_with_courier: number;
-    awaiting_handover: number;
-    returned_uncollected: number;
-    courier_fees_deducted: number;
-    net_expected_from_couriers: number;
-  };
-  outstanding: {
-    orders: number;
-    amount: number;
-    by_status: Array<{
-      status: string;
       orders: number;
-      amount_due: number;
+      billed: number;
+      collected: number;
+      due: number;
     }>;
   };
+  /** Right now, whatever the period. */
+  outstanding: {
+    not_shipped: { orders: number; due: number };
+    with_courier: { orders: number; due: number };
+    delivered: { orders: number; due: number };
+    total: number;
+  };
+  refunds_paid: { count: number; amount: number };
+  online_payments_received: { count: number; amount: number };
 }
 
 export interface AccountingStockResponse {
-  current_stock: {
-    active_variants: number;
-    in_stock_variants: number;
-    out_of_stock_variants: number;
+  period: AccountingPeriod;
+  purchases: { entries: number; units: number; cost: number };
+  /** Right now: what is on the shelf. */
+  on_hand: {
+    variants: number;
+    units: number;
+    cost_value: number;
+    retail_value: number;
+    potential_profit: number;
     variants_without_cost: number;
-    total_units: number;
-    cost_value: number;
-    retail_value: number;
-    potential_profit: number;
-    potential_margin_bp: number;
   };
-  purchases: {
-    all_time_total: number;
-    outstanding_to_suppliers: number;
-    recent: Array<{
-      id: number;
-      reference_number: string;
-      supplier_name: string | null;
-      status: string;
-      total: number;
-      paid_amount: number;
-      due_amount: number;
-      purchased_at: string | null;
-    }>;
-  };
-  top_stock_value: Array<{
-    variant_id: number;
-    product_id: number;
-    product_name: string;
-    sku: string;
-    title: string | null;
-    stock: number;
-    cost_price: number;
-    selling_price: number;
-    cost_value: number;
-    retail_value: number;
-    potential_profit: number;
-  }>;
 }
 
 export interface ProfitAndLossLine {
-  code: string;
-  section: "revenue" | "cogs" | "profit" | "expenses" | "tax";
+  key: string;
   label: string;
+  kind: "amount" | "deduction" | "subtotal" | "total" | "memo";
   amount: number;
-  is_deduction?: boolean;
-  is_total?: boolean;
+  previous: number | null;
 }
 
 export interface ProfitAndLossResponse {
   period: AccountingPeriod;
-  basis: AccountingBasis;
-  currency: string;
-  unit: string;
+  previous_period: AccountingPeriod | null;
   lines: ProfitAndLossLine[];
-  expenses_by_category: Array<{
-    code: string;
-    name: string;
-    color?: string | null;
-    entries: number;
-    amount: number;
-    share_bp: number;
-  }>;
-  warnings: {
-    items_without_cost: number;
-    items_without_cost_revenue: number;
-    shipments_without_courier_fee: number;
-    note: string | null;
-  };
+  gross_margin_percent: number | null;
+  net_margin_percent: number | null;
+  missing_costs: AccountingMissingCosts;
 }
 
 export interface ExpenseCategory {
   id: number;
   name: string;
-  code: string;
-  color: string | null;
   description: string | null;
-  is_system: boolean;
-  is_active: boolean;
-  sort_order: number;
+  /** All time. */
   expenses_count?: number;
-  expenses_sum_amount?: number;
-  is_deleted?: boolean;
+  /** All time, poisha. */
+  expenses_total?: number;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface ExpenseRecord {
   id: number;
-  reference_number: string;
-  title: string;
+  category: { id: number; name: string; deleted: boolean } | null;
   amount: number; // poisha
-  incurred_on: string; // YYYY-MM-DD
-  payment_method: ExpensePaymentMethod;
-  vendor: string | null;
-  receipt_url: string | null;
-  notes: string | null;
-  category: {
-    id: number;
-    name: string;
-    code: string;
-    color: string | null;
-    is_deleted?: boolean;
-  } | null;
-  order?: {
-    id: number;
-    order_number: string;
-  } | null;
-  creator?: {
-    id: number;
-    name: string;
-  } | null;
+  spent_on: string; // YYYY-MM-DD
+  description: string;
+  paid_via: string | null;
+  reference: string | null;
+  note: string | null;
+  recorded_by: { id: number; name: string } | null;
   created_at: string;
-  updated_at?: string;
+  updated_at: string;
 }
 
-export interface ExpenseListSummary {
-  count: number;
-  total_amount: number;
+export interface ExpenseInput {
+  expense_category_id: number;
+  amount: number; // poisha
+  spent_on: string;
+  description: string;
+  paid_via?: string | null;
+  reference?: string | null;
+  note?: string | null;
 }

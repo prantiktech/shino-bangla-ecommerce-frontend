@@ -1,12 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+/**
+ * The back office Accounting page. Every number comes from the backend's accounting endpoints and
+ * follows its ACCOUNTING_API.md: money is poisha, `*_percent` fields are ready-to-show percentages
+ * (null means "nothing to divide by", shown as "—").
+ */
+
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
-  Banknote,
   BarChart3,
   Boxes,
   Calculator,
@@ -15,20 +20,15 @@ import {
   ChevronUp,
   Download,
   Edit2,
-  ExternalLink,
   FileSpreadsheet,
   FileText,
   FolderKanban,
   Layers,
   Minus,
-  Package,
   Plus,
   Receipt,
   RefreshCw,
-  Tag,
   Trash2,
-  TrendingDown,
-  TrendingUp,
   Truck,
   Wallet,
 } from "lucide-react";
@@ -38,7 +38,7 @@ import {
   deleteExpenseAction,
   deleteExpenseCategoryAction,
   getAccountingBreakdownAction,
-  getAccountingCollectionAction,
+  getAccountingCashAction,
   getAccountingProfitAndLossAction,
   getAccountingStockAction,
   getAccountingSummaryAction,
@@ -47,17 +47,11 @@ import {
   getExpensesAction,
   updateExpenseAction,
   updateExpenseCategoryAction,
+  type AccountingPeriodQuery,
 } from "@/app/(admin)/actions/accounting";
 import type { PaginationMeta } from "@/app/(admin)/actions/_request";
 import { useCan } from "@/app/(admin)/components/permissions";
-import {
-  downloadUrl,
-  formatDate,
-  formatNumber,
-  formatTaka,
-  poishaToTakaString,
-  takaToPoisha,
-} from "@/app/(admin)/components/format";
+import { downloadUrl, formatDate, formatNumber, formatTaka, poishaToTaka, takaToPoisha } from "@/app/(admin)/components/format";
 import {
   Badge,
   Button,
@@ -84,367 +78,412 @@ import {
   Textarea,
   th,
   THead,
-  Toggle,
   useNotice,
+  type BadgeTone,
 } from "@/app/(admin)/components/ui";
 import type {
   AccountingBasis,
-  AccountingBreakdownDimension,
+  AccountingBreakdownBy,
   AccountingBreakdownResponse,
-  AccountingBreakdownRow,
   AccountingBreakdownSort,
-  AccountingCardValue,
-  AccountingCollectionResponse,
-  AccountingGroupBy,
+  AccountingCashResponse,
+  AccountingFigure,
+  AccountingFigureKey,
+  AccountingGroup,
+  AccountingPeriod,
   AccountingPreset,
   AccountingStockResponse,
   AccountingSummaryResponse,
   AccountingTimelineResponse,
   ExpenseCategory,
-  ExpenseListSummary,
-  ExpensePaymentMethod,
+  ExpenseInput,
   ExpenseRecord,
   ProfitAndLossResponse,
 } from "@/types/accounting";
 
 type WorkspaceTab = "overview" | "pnl" | "expenses";
 
-const PRESET_OPTIONS: { value: AccountingPreset; label: string }[] = [
+/** Data together with the key (period, filters…) it was loaded for. */
+type Loaded<T> = T & { key: string };
+type PeriodChoice = AccountingPreset | "custom";
+
+const PRESET_OPTIONS: { value: PeriodChoice; label: string }[] = [
   { value: "today", label: "Today" },
   { value: "yesterday", label: "Yesterday" },
-  { value: "this_week", label: "This Week" },
-  { value: "last_7_days", label: "Last 7 Days" },
-  { value: "this_month", label: "This Month" },
-  { value: "last_month", label: "Last Month" },
-  { value: "this_quarter", label: "This Quarter" },
-  { value: "this_year", label: "This Year" },
-  { value: "all_time", label: "All Time" },
-  { value: "custom", label: "Custom Range" },
+  { value: "this_week", label: "This week" },
+  { value: "last_week", label: "Last week" },
+  { value: "last_7_days", label: "Last 7 days" },
+  { value: "this_month", label: "This month" },
+  { value: "last_month", label: "Last month" },
+  { value: "last_30_days", label: "Last 30 days" },
+  { value: "this_year", label: "This year" },
+  { value: "last_year", label: "Last year" },
+  { value: "all_time", label: "All time" },
+  { value: "custom", label: "Custom range" },
 ];
 
-const BREAKDOWN_DIMENSIONS: { value: AccountingBreakdownDimension; label: string }[] = [
+const BREAKDOWN_TABS: { value: AccountingBreakdownBy; label: string }[] = [
   { value: "product", label: "Product" },
   { value: "category", label: "Category" },
-  { value: "brand", label: "Brand" },
-  { value: "payment_method", label: "Payment Method" },
-  { value: "courier", label: "Courier" },
-  { value: "source", label: "Order Source" },
-  { value: "customer_group", label: "Customer Group" },
-  { value: "expense_category", label: "Expense Category" },
+  { value: "payment_method", label: "Payment method" },
+  { value: "source", label: "Cart / Buy Now" },
+  { value: "district", label: "District" },
+  { value: "expense_category", label: "Expense category" },
 ];
 
-const PAYMENT_METHODS: { value: ExpensePaymentMethod; label: string }[] = [
-  { value: "cash", label: "Cash" },
-  { value: "bank", label: "Bank Transfer" },
-  { value: "bkash", label: "bKash" },
-  { value: "nagad", label: "Nagad" },
-  { value: "rocket", label: "Rocket" },
-  { value: "card", label: "Card" },
-  { value: "other", label: "Other" },
+const SORT_OPTIONS: { value: AccountingBreakdownSort; label: string }[] = [
+  { value: "sales", label: "Sales" },
+  { value: "profit", label: "Profit" },
+  { value: "cost", label: "Cost" },
+  { value: "quantity", label: "Quantity" },
+  { value: "orders", label: "Orders" },
 ];
 
-/** Format basis points (100 bp = 1%) into a percentage string like "25.3%". */
-function formatBp(bp: number | null | undefined, decimals = 1): string {
-  if (bp === null || bp === undefined) return "—";
-  return `${(bp / 100).toFixed(decimals)}%`;
+/** For these figures, going up is bad (red arrow). */
+const COST_FIGURES = new Set<AccountingFigureKey>([
+  "discounts",
+  "refunds",
+  "cost_of_goods",
+  "courier_charges",
+  "expenses",
+  "operating_costs",
+]);
+
+const COUNT_FIGURES = new Set<AccountingFigureKey>(["orders", "items_sold"]);
+
+const PAID_VIA_SUGGESTIONS = ["Cash", "bKash", "Nagad", "Rocket", "Bank transfer", "Card"];
+
+/** The server's calendar is UTC: an expense dated after its "today" is refused. */
+const serverToday = () => new Date().toISOString().slice(0, 10);
+
+function formatPercent(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  return `${value.toFixed(1)}%`;
 }
 
-/** Format period-over-period change_bp with sign ("+12.5%", "-4.3%", "New", or "—"). */
-function formatChangeBp(card: AccountingCardValue | undefined): string {
-  if (!card) return "—";
-  if (card.change_bp === null || card.change_bp === undefined) {
-    return card.amount > 0 ? "New" : "—";
-  }
-  if (card.change_bp === 0) return "0.0%";
-  const pct = (card.change_bp / 100).toFixed(1);
-  return card.change_bp > 0 ? `+${pct}%` : `${pct}%`;
+function formatFigure(key: AccountingFigureKey, value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—";
+  if (key.endsWith("_percent")) return formatPercent(value);
+  if (COUNT_FIGURES.has(key)) return formatNumber(value);
+  return formatTaka(value);
+}
+
+function formatRange(p: AccountingPeriod | null | undefined): string {
+  if (!p) return "";
+  return p.from === p.to ? formatDate(p.from) : `${formatDate(p.from)} – ${formatDate(p.to)}`;
+}
+
+/** The comparison chip for a figure, per ACCOUNTING_API.md's "comparison arrows" recipe. */
+function trend(key: AccountingFigureKey, f: AccountingFigure | undefined) {
+  if (!f || f.previous === null || f.change === null) return null;
+  const up = f.change > 0;
+  const good = f.change === 0 ? null : COST_FIGURES.has(key) ? !up : up;
+  const text = key.endsWith("_percent")
+    ? `${up ? "+" : ""}${f.change.toFixed(1)} pts`
+    : f.change_percent === null
+      ? f.change === 0
+        ? "0%"
+        : "new"
+      : `${up ? "+" : ""}${f.change_percent.toFixed(1)}%`;
+  return { direction: f.change === 0 ? "flat" : up ? "up" : "down", good, text } as const;
 }
 
 export function AccountingWorkspace() {
   const can = useCan();
   const { notice, success, error, clear } = useNotice();
 
-  // Shared Period & Basis State
+  // Period and basis, shared by every part of the page.
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
-  const [preset, setPreset] = useState<AccountingPreset>("this_month");
-  const [customFrom, setCustomFrom] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(1);
-    return d.toISOString().slice(0, 10);
-  });
-  const [customTo, setCustomTo] = useState<string>(() => new Date().toISOString().slice(0, 10));
-  const [basis, setBasis] = useState<AccountingBasis>("accrual");
-  const [groupBy, setGroupBy] = useState<AccountingGroupBy>("day");
+  const [preset, setPreset] = useState<PeriodChoice>("this_month");
+  const [customFrom, setCustomFrom] = useState<string>(() => `${serverToday().slice(0, 8)}01`);
+  const [customTo, setCustomTo] = useState<string>(serverToday);
+  const [basis, setBasis] = useState<AccountingBasis>("delivered");
 
-  // Overview state
-  const [summary, setSummary] = useState<AccountingSummaryResponse | null>(null);
-  const [timeline, setTimeline] = useState<AccountingTimelineResponse | null>(null);
-  const [collection, setCollection] = useState<AccountingCollectionResponse | null>(null);
-  const [stock, setStock] = useState<AccountingStockResponse | null>(null);
-  const [overviewLoading, setOverviewLoading] = useState(true);
-  const [showSecondaryCards, setShowSecondaryCards] = useState(false);
+  /**
+   * Each part of the page keeps the key it was loaded for. When the period, a filter or `reloads`
+   * changes, the key no longer matches: that part shows as loading and its effect fetches again.
+   */
+  const [reloads, setReloads] = useState(0);
+  const reloadAll = () => setReloads((n) => n + 1);
 
-  // Breakdown state
-  const [breakdownBy, setBreakdownBy] = useState<AccountingBreakdownDimension>("product");
+  // Overview
+  const [overview, setOverview] = useState<Loaded<{
+    summary: AccountingSummaryResponse | null;
+    cash: AccountingCashResponse | null;
+    stock: AccountingStockResponse | null;
+  }> | null>(null);
+  const [showMoreFigures, setShowMoreFigures] = useState(false);
+
+  // Chart
+  const [group, setGroup] = useState<AccountingGroup | "">("");
+  const [timelineState, setTimelineState] = useState<Loaded<{
+    data: AccountingTimelineResponse | null;
+    error: string | null;
+  }> | null>(null);
+
+  // Breakdown
+  const [breakdownBy, setBreakdownBy] = useState<AccountingBreakdownBy>("product");
   const [breakdownSort, setBreakdownSort] = useState<AccountingBreakdownSort>("profit");
-  const [breakdown, setBreakdown] = useState<AccountingBreakdownResponse | null>(null);
-  const [breakdownLoading, setBreakdownLoading] = useState(true);
+  const [breakdownState, setBreakdownState] = useState<Loaded<{ data: AccountingBreakdownResponse | null }> | null>(null);
 
-  // P&L state
-  const [pnl, setPnl] = useState<ProfitAndLossResponse | null>(null);
-  const [pnlLoading, setPnlLoading] = useState(false);
+  // Profit and loss
+  const [pnlState, setPnlState] = useState<Loaded<{ data: ProfitAndLossResponse | null }> | null>(null);
 
-  // Expenses & Categories state
+  // Expenses and categories
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
-  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
-  const [expensesSummary, setExpensesSummary] = useState<ExpenseListSummary>({
-    count: 0,
-    total_amount: 0,
-  });
-  const [expensesMeta, setExpensesMeta] = useState<PaginationMeta | null>(null);
-  const [expensesLoading, setExpensesLoading] = useState(false);
-  const [expenseFilterCategory, setExpenseFilterCategory] = useState<string>("");
-  const [expenseFilterMethod, setExpenseFilterMethod] = useState<string>("");
-  const [expenseSearch, setExpenseSearch] = useState<string>("");
-  const [expensePage, setExpensePage] = useState<number>(1);
+  const [expensesState, setExpensesState] = useState<Loaded<{
+    items: ExpenseRecord[];
+    meta: PaginationMeta | null;
+    total: number;
+  }> | null>(null);
+  const [expenseCategoryFilter, setExpenseCategoryFilter] = useState("");
+  const [expenseSearch, setExpenseSearch] = useState("");
+  const [expenseQuery, setExpenseQuery] = useState("");
+  const [expensePage, setExpensePage] = useState(1);
 
-  // Expense Create/Edit Modal state
+  // Expense form
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<ExpenseRecord | null>(null);
-  const [expCategoryId, setExpCategoryId] = useState<string>("");
-  const [expTitle, setExpTitle] = useState<string>("");
-  const [expAmountTaka, setExpAmountTaka] = useState<string>("");
-  const [expIncurredOn, setExpIncurredOn] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
-  );
-  const [expPaymentMethod, setExpPaymentMethod] = useState<ExpensePaymentMethod>("cash");
-  const [expVendor, setExpVendor] = useState<string>("");
-  const [expReceiptUrl, setExpReceiptUrl] = useState<string>("");
-  const [expNotes, setExpNotes] = useState<string>("");
+  const [expCategoryId, setExpCategoryId] = useState("");
+  const [expDescription, setExpDescription] = useState("");
+  const [expAmountTaka, setExpAmountTaka] = useState("");
+  const [expSpentOn, setExpSpentOn] = useState(serverToday);
+  const [expPaidVia, setExpPaidVia] = useState("");
+  const [expReference, setExpReference] = useState("");
+  const [expNote, setExpNote] = useState("");
   const [expSaving, setExpSaving] = useState(false);
   const [expFormError, setExpFormError] = useState<string | null>(null);
   const [deletingExpense, setDeletingExpense] = useState<ExpenseRecord | null>(null);
   const [deletingExpenseBusy, setDeletingExpenseBusy] = useState(false);
 
-  // Expense Categories Modal state
+  // Category manager
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<ExpenseCategory | null>(null);
   const [catName, setCatName] = useState("");
-  const [catCode, setCatCode] = useState("");
-  const [catColor, setCatColor] = useState("#f97316");
   const [catDescription, setCatDescription] = useState("");
-  const [catIsActive, setCatIsActive] = useState(true);
-  const [catSortOrder, setCatSortOrder] = useState("10");
   const [catSaving, setCatSaving] = useState(false);
   const [catFormError, setCatFormError] = useState<string | null>(null);
   const [deletingCategory, setDeletingCategory] = useState<ExpenseCategory | null>(null);
   const [deletingCategoryBusy, setDeletingCategoryBusy] = useState(false);
 
-  const periodParams = useMemo(
-    () => ({
-      preset,
-      from: preset === "custom" ? customFrom : undefined,
-      to: preset === "custom" ? customTo : undefined,
-      basis,
-    }),
+  const customInvalid = preset === "custom" && (!customFrom || !customTo || customFrom > customTo);
+
+  const periodQuery = useMemo<AccountingPeriodQuery>(
+    () => (preset === "custom" ? { from: customFrom, to: customTo, basis } : { preset, basis }),
     [preset, customFrom, customTo, basis]
   );
 
-  const loadOverview = useCallback(async () => {
-    if (preset === "custom" && (!customFrom || !customTo)) return;
-    setOverviewLoading(true);
-    const [sumRes, timeRes, colRes, stkRes] = await Promise.all([
-      getAccountingSummaryAction({ ...periodParams, compare: 1 }),
-      getAccountingTimelineAction({ ...periodParams, group_by: groupBy }),
-      getAccountingCollectionAction({
-        preset: periodParams.preset,
-        from: periodParams.from,
-        to: periodParams.to,
-      }),
-      getAccountingStockAction({ limit: 15 }),
-    ]);
+  const periodKey = `${JSON.stringify(periodQuery)}#${reloads}`;
+  const timelineKey = `${periodKey}|${group}`;
+  const breakdownKey = `${periodKey}|${breakdownBy}|${breakdownSort}`;
 
-    if (sumRes.success) setSummary(sumRes.data);
-    else error(sumRes.error.message);
-
-    if (timeRes.success) setTimeline(timeRes.data);
-    if (colRes.success) setCollection(colRes.data);
-    if (stkRes.success) setStock(stkRes.data);
-    setOverviewLoading(false);
-  }, [periodParams, groupBy, preset, customFrom, customTo, error]);
-
-  const loadBreakdown = useCallback(async () => {
-    if (preset === "custom" && (!customFrom || !customTo)) return;
-    setBreakdownLoading(true);
-    const res = await getAccountingBreakdownAction({
-      ...periodParams,
-      by: breakdownBy,
-      sort: breakdownSort,
-      limit: 20,
-    });
-    if (res.success) setBreakdown(res.data);
-    setBreakdownLoading(false);
-  }, [periodParams, breakdownBy, breakdownSort, preset, customFrom, customTo]);
-
-  const loadPnl = useCallback(async () => {
-    if (preset === "custom" && (!customFrom || !customTo)) return;
-    setPnlLoading(true);
-    const res = await getAccountingProfitAndLossAction(periodParams);
-    if (res.success) setPnl(res.data);
-    else error(res.error.message);
-    setPnlLoading(false);
-  }, [periodParams, preset, customFrom, customTo, error]);
-
-  const loadCategories = useCallback(async () => {
-    const res = await getExpenseCategoriesAction();
-    if (res.success) setCategories(res.data.items);
-  }, []);
-
-  const loadExpenses = useCallback(
-    async (page = expensePage) => {
-      if (preset === "custom" && (!customFrom || !customTo)) return;
-      setExpensesLoading(true);
-      const res = await getExpensesAction({
-        preset,
-        from: preset === "custom" ? customFrom : undefined,
-        to: preset === "custom" ? customTo : undefined,
-        expense_category_id: expenseFilterCategory || undefined,
-        payment_method: expenseFilterMethod || undefined,
-        search: expenseSearch.trim() || undefined,
-        page,
-        per_page: 25,
+  // Overview: cards, cash and stock.
+  useEffect(() => {
+    if (customInvalid) return;
+    let cancelled = false;
+    Promise.all([
+      getAccountingSummaryAction(periodQuery),
+      getAccountingCashAction(periodQuery),
+      getAccountingStockAction(periodQuery),
+    ]).then(([sumRes, cashRes, stockRes]) => {
+      if (cancelled) return;
+      if (!sumRes.success) error(sumRes.error.message);
+      setOverview({
+        key: periodKey,
+        summary: sumRes.success ? sumRes.data : null,
+        cash: cashRes.success ? cashRes.data : null,
+        stock: stockRes.success ? stockRes.data : null,
       });
-      if (res.success) {
-        setExpenses(res.data.items);
-        setExpensesSummary(res.data.summary);
-        setExpensesMeta(res.data.meta);
-      } else {
-        error(res.error.message);
-      }
-      setExpensesLoading(false);
-    },
-    [
-      preset,
-      customFrom,
-      customTo,
-      expenseFilterCategory,
-      expenseFilterMethod,
-      expenseSearch,
-      expensePage,
-      error,
-    ]
-  );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [periodKey, periodQuery, customInvalid, error]);
+
+  // Chart: reloads on its own when only the grouping changes.
+  useEffect(() => {
+    if (customInvalid) return;
+    let cancelled = false;
+    getAccountingTimelineAction({ ...periodQuery, group: group || undefined }).then((res) => {
+      if (cancelled) return;
+      setTimelineState({
+        key: timelineKey,
+        data: res.success ? res.data : null,
+        error: res.success ? null : (res.error.fields?.group?.[0] ?? res.error.message),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [timelineKey, periodQuery, group, customInvalid]);
 
   useEffect(() => {
-    void loadOverview();
-  }, [loadOverview]);
+    if (customInvalid) return;
+    let cancelled = false;
+    getAccountingBreakdownAction({ ...periodQuery, by: breakdownBy, sort: breakdownSort, limit: 10 }).then((res) => {
+      if (!cancelled) setBreakdownState({ key: breakdownKey, data: res.success ? res.data : null });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [breakdownKey, periodQuery, breakdownBy, breakdownSort, customInvalid]);
+
+  // The statement loads when its tab is opened, not up front.
+  useEffect(() => {
+    if (activeTab !== "pnl" || customInvalid) return;
+    let cancelled = false;
+    getAccountingProfitAndLossAction(periodQuery).then((res) => {
+      if (cancelled) return;
+      if (!res.success) error(res.error.message);
+      setPnlState({ key: periodKey, data: res.success ? res.data : null });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, periodKey, periodQuery, customInvalid, error]);
 
   useEffect(() => {
-    void loadBreakdown();
-  }, [loadBreakdown]);
+    let cancelled = false;
+    getExpenseCategoriesAction().then((res) => {
+      if (!cancelled && res.success) setCategories(res.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloads]);
+
+  const summary = overview?.summary ?? null;
+  const cash = overview?.cash ?? null;
+  const stock = overview?.stock ?? null;
+  const overviewLoading = !customInvalid && overview?.key !== periodKey;
+
+  const timeline = timelineState?.data ?? null;
+  const timelineError = timelineState?.error ?? null;
+  const timelineLoading = !customInvalid && timelineState?.key !== timelineKey;
+
+  const breakdown = breakdownState?.data ?? null;
+  const breakdownLoading = !customInvalid && breakdownState?.key !== breakdownKey;
+
+  const pnl = pnlState?.data ?? null;
+  const pnlLoading = !customInvalid && pnlState?.key !== periodKey;
+
+  /** Expenses are filtered by date only, so use the days the server resolved for the period. */
+  const expenseRange = useMemo<{ from?: string; to?: string } | null>(() => {
+    if (preset === "custom") return { from: customFrom, to: customTo };
+    if (preset === "all_time") return {};
+    return summary?.period ? { from: summary.period.from, to: summary.period.to } : null;
+  }, [preset, customFrom, customTo, summary]);
+
+  const expensesKey = `${JSON.stringify(expenseRange)}|${expenseCategoryFilter}|${expenseQuery.trim()}|${expensePage}#${reloads}`;
 
   useEffect(() => {
-    if (activeTab === "pnl") {
-      void loadPnl();
-    } else if (activeTab === "expenses") {
-      void loadCategories();
-      void loadExpenses(expensePage);
-    }
-  }, [activeTab, loadPnl, loadCategories, loadExpenses, expensePage]);
+    if (activeTab !== "expenses" || !expenseRange || customInvalid) return;
+    let cancelled = false;
+    getExpensesAction({
+      ...expenseRange,
+      category_id: expenseCategoryFilter || undefined,
+      q: expenseQuery.trim() || undefined,
+      page: expensePage,
+      per_page: 25,
+    }).then((res) => {
+      if (cancelled) return;
+      if (!res.success) error(res.error.message);
+      setExpensesState({
+        key: expensesKey,
+        items: res.success ? res.data.items : [],
+        meta: res.success ? res.data.meta : null,
+        total: res.success ? res.data.totalAmount : 0,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, expensesKey, expenseRange, expenseCategoryFilter, expenseQuery, expensePage, customInvalid, error]);
 
-  const refreshCurrentView = () => {
-    void loadOverview();
-    void loadBreakdown();
-    if (activeTab === "pnl") void loadPnl();
-    if (activeTab === "expenses") {
-      void loadCategories();
-      void loadExpenses(expensePage);
-    }
-  };
+  const expenses = expensesState?.items ?? [];
+  const expensesMeta = expensesState?.meta ?? null;
+  const expensesTotal = expensesState?.total ?? 0;
+  const expensesLoading = expensesState?.key !== expensesKey;
 
-  // Expense Modal Handlers
+  // Search as the user types, without a request per keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setExpenseQuery(expenseSearch);
+      setExpensePage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [expenseSearch]);
+
+  /** After an expense or category changes, every figure that includes expenses is stale. */
+  const reloadAfterExpenseChange = reloadAll;
+  const refreshAll = reloadAll;
+
+  // ---- Expense form ------------------------------------------------------------------------
+
   const openCreateExpense = () => {
     setEditingExpense(null);
-    const firstActive = categories.find((c) => c.is_active);
-    setExpCategoryId(firstActive ? String(firstActive.id) : categories[0] ? String(categories[0].id) : "");
-    setExpTitle("");
+    setExpCategoryId(categories[0] ? String(categories[0].id) : "");
+    setExpDescription("");
     setExpAmountTaka("");
-    setExpIncurredOn(new Date().toISOString().slice(0, 10));
-    setExpPaymentMethod("cash");
-    setExpVendor("");
-    setExpReceiptUrl("");
-    setExpNotes("");
+    setExpSpentOn(serverToday());
+    setExpPaidVia("");
+    setExpReference("");
+    setExpNote("");
     setExpFormError(null);
     setExpenseModalOpen(true);
   };
 
   const openEditExpense = (record: ExpenseRecord) => {
     setEditingExpense(record);
-    const isCatDeleted = record.category?.is_deleted === true;
-    setExpCategoryId(
-      record.category && !isCatDeleted
-        ? String(record.category.id)
-        : ""
-    );
-    setExpTitle(record.title);
-    setExpAmountTaka(poishaToTakaString(record.amount));
-    setExpIncurredOn(record.incurred_on);
-    setExpPaymentMethod(record.payment_method || "cash");
-    setExpVendor(record.vendor || "");
-    setExpReceiptUrl(record.receipt_url || "");
-    setExpNotes(record.notes || "");
+    setExpCategoryId(record.category && !record.category.deleted ? String(record.category.id) : "");
+    setExpDescription(record.description);
+    setExpAmountTaka(poishaToTaka(record.amount));
+    setExpSpentOn(record.spent_on);
+    setExpPaidVia(record.paid_via ?? "");
+    setExpReference(record.reference ?? "");
+    setExpNote(record.note ?? "");
     setExpFormError(null);
     setExpenseModalOpen(true);
   };
 
-  const handleSaveExpense = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveExpense = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setExpFormError(null);
 
-    const amountPoisha = takaToPoisha(expAmountTaka);
-    if (!expTitle.trim()) {
-      setExpFormError("Expense title is required.");
-      return;
-    }
-    if (!expCategoryId) {
-      setExpFormError("Please select an active expense category.");
-      return;
-    }
-    if (!amountPoisha || amountPoisha < 1) {
-      setExpFormError("Amount must be at least ৳0.01.");
-      return;
-    }
-    if (!expIncurredOn) {
-      setExpFormError("Incurred date is required.");
-      return;
-    }
+    const amount = takaToPoisha(expAmountTaka);
+    const keepsDeletedCategory = Boolean(editingExpense?.category?.deleted) && !expCategoryId;
+    if (!expCategoryId && !keepsDeletedCategory) return setExpFormError("Choose an expense category.");
+    if (!expDescription.trim()) return setExpFormError("Say what the expense was for.");
+    if (!amount || amount < 1) return setExpFormError("Enter an amount of at least ৳0.01.");
+    if (!expSpentOn) return setExpFormError("Enter the day the money was spent.");
+    if (expSpentOn > serverToday()) return setExpFormError("The date cannot be in the future.");
+
+    const payload: Partial<ExpenseInput> = {
+      amount,
+      spent_on: expSpentOn,
+      description: expDescription.trim(),
+      paid_via: expPaidVia.trim() || null,
+      reference: expReference.trim() || null,
+      note: expNote.trim() || null,
+    };
+    // An expense under a since-deleted category keeps it unless a new one is chosen.
+    if (expCategoryId) payload.expense_category_id = Number(expCategoryId);
 
     setExpSaving(true);
-    const payload = {
-      expense_category_id: Number(expCategoryId),
-      title: expTitle.trim(),
-      amount: amountPoisha,
-      incurred_on: expIncurredOn,
-      payment_method: expPaymentMethod,
-      vendor: expVendor.trim() || null,
-      receipt_url: expReceiptUrl.trim() || null,
-      notes: expNotes.trim() || null,
-    };
-
     const res = editingExpense
       ? await updateExpenseAction(editingExpense.id, payload)
-      : await createExpenseAction(payload);
+      : await createExpenseAction(payload as ExpenseInput);
     setExpSaving(false);
 
     if (!res.success) {
-      setExpFormError(res.error.message);
+      const fieldMessages = Object.values(res.error.fields ?? {}).flat();
+      setExpFormError(fieldMessages.length ? fieldMessages.join(" ") : res.error.message);
       return;
     }
 
     success(editingExpense ? "Expense updated." : "Expense recorded.");
     setExpenseModalOpen(false);
-    void loadExpenses(expensePage);
-    void loadOverview();
+    reloadAfterExpenseChange();
   };
 
   const handleConfirmDeleteExpense = async () => {
@@ -456,66 +495,46 @@ export function AccountingWorkspace() {
       error(res.error.message);
       return;
     }
-    success(`Expense ${deletingExpense.reference_number} deleted.`);
+    success("Expense deleted.");
     setDeletingExpense(null);
-    void loadExpenses(expensePage);
-    void loadOverview();
+    reloadAfterExpenseChange();
   };
 
-  // Expense Category Handlers
-  const openCreateCategory = () => {
+  // ---- Category manager --------------------------------------------------------------------
+
+  const startNewCategory = () => {
     setEditingCategory(null);
     setCatName("");
-    setCatCode("");
-    setCatColor("#f97316");
     setCatDescription("");
-    setCatIsActive(true);
-    setCatSortOrder("50");
     setCatFormError(null);
   };
 
-  const openEditCategory = (cat: ExpenseCategory) => {
+  const startEditCategory = (cat: ExpenseCategory) => {
     setEditingCategory(cat);
     setCatName(cat.name);
-    setCatCode(cat.code);
-    setCatColor(cat.color || "#64748b");
-    setCatDescription(cat.description || "");
-    setCatIsActive(cat.is_active);
-    setCatSortOrder(String(cat.sort_order ?? 50));
+    setCatDescription(cat.description ?? "");
     setCatFormError(null);
   };
 
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     setCatFormError(null);
-    if (!catName.trim()) {
-      setCatFormError("Category name is required.");
-      return;
-    }
+    if (!catName.trim()) return setCatFormError("Enter a name.");
 
     setCatSaving(true);
-    const payload = {
-      name: catName.trim(),
-      code: editingCategory?.is_system ? undefined : catCode.trim() || undefined,
-      color: catColor || null,
-      description: catDescription.trim() || null,
-      is_active: catIsActive,
-      sort_order: Number(catSortOrder) || 0,
-    };
-
+    const payload = { name: catName.trim(), description: catDescription.trim() || null };
     const res = editingCategory
       ? await updateExpenseCategoryAction(editingCategory.id, payload)
       : await createExpenseCategoryAction(payload);
     setCatSaving(false);
 
     if (!res.success) {
-      setCatFormError(res.error.message);
+      setCatFormError(res.error.fields?.name?.[0] ?? res.error.message);
       return;
     }
-
-    success(editingCategory ? "Expense category updated." : "Expense category created.");
-    openCreateCategory();
-    void loadCategories();
+    success(editingCategory ? "Category updated." : "Category added.");
+    startNewCategory();
+    reloadAfterExpenseChange();
   };
 
   const handleConfirmDeleteCategory = async () => {
@@ -529,63 +548,38 @@ export function AccountingWorkspace() {
       return;
     }
     success(`Category "${deletingCategory.name}" deleted.`);
+    if (editingCategory?.id === deletingCategory.id) startNewCategory();
     setDeletingCategory(null);
-    void loadCategories();
+    reloadAfterExpenseChange();
   };
 
-  const warnings = summary?.warnings || pnl?.warnings;
-  const shippingSubsidyCard =
-    summary?.cards.shipping_Subsidy ?? summary?.cards.shipping_subsidy;
+  // ---- Derived -----------------------------------------------------------------------------
 
-  // Timeline chart max value for scaling bars
-  const maxTimelineValue = useMemo(() => {
-    if (!timeline?.points?.length) return 1;
-    let m = 1;
-    for (const pt of timeline.points) {
-      m = Math.max(
-        m,
-        Math.abs(pt.net_sales || 0),
-        Math.abs(pt.cogs || 0),
-        Math.abs(pt.operating_expenses || 0),
-        Math.abs(pt.net_profit || 0)
-      );
-    }
-    return m;
-  }, [timeline]);
+  const figures = summary?.figures;
+  const missing = summary?.missing_costs;
+  const comparedWith = summary?.previous_period ? `vs ${formatRange(summary.previous_period)}` : undefined;
+
+  const exportParams: Record<string, string | undefined> =
+    preset === "custom" ? { from: customFrom, to: customTo, basis } : { preset, basis };
 
   return (
     <div className="space-y-6">
       <PageHeader
         icon={Calculator}
-        title="Accounting & Financial Intelligence"
+        title="Accounting"
         description={
           summary?.period
-            ? `${summary.period.label} (${summary.period.from} → ${summary.period.to}) · ${
-                basis === "accrual" ? "Accrual Basis" : "Cash Basis"
-              }`
-            : "Real-time profit & loss, COGS, operating expenses, cash collection, and stock valuation."
+            ? `${formatRange(summary.period)} · sales counted when ${basis === "delivered" ? "delivered" : "ordered"}`
+            : "Sales, costs, profit, cash, stock and expenses."
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={RefreshCw}
-              onClick={refreshCurrentView}
-            >
+            <Button variant="secondary" size="sm" icon={RefreshCw} onClick={refreshAll}>
               Refresh
             </Button>
             {can("accounting.create") && (
-              <Button
-                variant="primary"
-                size="sm"
-                icon={Plus}
-                onClick={() => {
-                  if ( categories.length === 0 ) void loadCategories();
-                  openCreateExpense();
-                }}
-              >
-                Record Expense
+              <Button variant="primary" size="sm" icon={Plus} onClick={openCreateExpense}>
+                Record expense
               </Button>
             )}
           </div>
@@ -594,32 +588,27 @@ export function AccountingWorkspace() {
 
       <NoticeBanner notice={notice} onClose={clear} />
 
-      {/* Sticky Top Control Bar: Period, Custom Dates, Basis, and Workspace Tabs */}
+      {/* Period, basis and tabs */}
       <Card className="sticky top-16 z-20 bg-white/95 backdrop-blur-xs shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <Tabs<WorkspaceTab>
             value={activeTab}
             onChange={setActiveTab}
             tabs={[
-              { value: "overview", label: "Executive Overview" },
-              { value: "pnl", label: "Profit & Loss (P&L)" },
-              {
-                value: "expenses",
-                label: "Operating Expenses",
-                count: summary?.counts.expense_entries,
-              },
+              { value: "overview", label: "Overview" },
+              { value: "pnl", label: "Profit & loss" },
+              { value: "expenses", label: "Expenses" },
             ]}
           />
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Period Preset Selector */}
             <div className="flex items-center gap-1.5">
               <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
               <Select
                 value={preset}
-                onChange={(e) => setPreset(e.target.value as AccountingPreset)}
+                onChange={(e) => setPreset(e.target.value as PeriodChoice)}
                 className="h-9 text-xs font-semibold w-40"
-                aria-label="Accounting Period"
+                aria-label="Period"
               >
                 {PRESET_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -629,64 +618,57 @@ export function AccountingWorkspace() {
               </Select>
             </div>
 
-            {/* Custom Date Inputs */}
             {preset === "custom" && (
               <div className="flex items-center gap-1.5">
                 <Input
                   type="date"
                   value={customFrom}
+                  max={customTo || undefined}
                   onChange={(e) => setCustomFrom(e.target.value)}
                   className="h-9 text-xs w-36"
-                  aria-label="From date"
+                  aria-label="From"
                 />
                 <span className="text-xs text-slate-400">to</span>
                 <Input
                   type="date"
                   value={customTo}
+                  min={customFrom || undefined}
                   onChange={(e) => setCustomTo(e.target.value)}
                   className="h-9 text-xs w-36"
-                  aria-label="To date"
+                  aria-label="To"
                 />
               </div>
             )}
 
-            {/* Accounting Basis Toggle */}
-            <div
-              role="group"
-              aria-label="Accounting Basis"
-              className="inline-flex items-center rounded-xl bg-slate-100 p-1"
-            >
-              <button
-                type="button"
-                onClick={() => setBasis("accrual")}
-                className={`px-3 h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  basis === "accrual"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-500 hover:text-slate-800"
-                }`}
-                title="Counts all valid active orders (excludes cancelled, failed, returned)"
-              >
-                Accrual (All Active)
-              </button>
-              <button
-                type="button"
-                onClick={() => setBasis("cash")}
-                className={`px-3 h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  basis === "cash"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-500 hover:text-slate-800"
-                }`}
-                title="Counts only delivered & paid orders"
-              >
-                Cash (Delivered & Paid)
-              </button>
+            <div role="group" aria-label="Count sales when" className="inline-flex items-center rounded-xl bg-slate-100 p-1">
+              {(
+                [
+                  ["delivered", "Delivered", "An order counts on the day it was delivered. Best for profit."],
+                  ["placed", "Ordered", "An order counts on the day it was placed, including parcels still on the way."],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setBasis(value)}
+                  title={hint}
+                  className={`px-3 h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    basis === value ? "bg-white text-slate-900 shadow-xs" : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
+        {customInvalid && (
+          <p className="mt-3 text-xs text-rose-600">Choose a start date that is on or before the end date.</p>
+        )}
       </Card>
 
-      {/* Non-dismissible Missing Cost Warning Banner per ACCOUNTING_API.md Section 1 */}
-      {warnings && warnings.items_without_cost > 0 && (
+      {/* Missing cost prices make profit look higher than it is. */}
+      {missing && missing.lines > 0 && (
         <div
           role="alert"
           className="rounded-2xl bg-amber-50/90 ring-1 ring-amber-300 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -697,946 +679,323 @@ export function AccountingWorkspace() {
             </span>
             <div className="space-y-1">
               <h3 className="text-sm font-bold text-amber-950">
-                Missing Cost Price on {formatNumber(warnings.items_without_cost)} Sold{" "}
-                {warnings.items_without_cost === 1 ? "Unit" : "Units"} (
-                {formatTaka(warnings.items_without_cost_revenue)} Revenue)
+                {formatTaka(missing.sales)} of sales ({formatPercent(missing.share_percent ?? null)}) had no cost price
               </h3>
               <p className="text-xs text-amber-800 leading-relaxed">
-                {warnings.note ||
-                  "Gross profit is overstated until cost prices are set on product variants or purchase orders."}
-                {warnings.shipments_without_courier_fee > 0 &&
-                  ` Additionally, ${formatNumber(
-                    warnings.shipments_without_courier_fee
-                  )} shipment(s) have no courier fee recorded yet.`}
+                Their cost counts as ৳0, so profit is shown higher than it really is. Add cost prices to your
+                products; orders placed after that are correct.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              href="/admin/purchases"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-900 text-white hover:bg-amber-800 text-xs font-semibold transition-colors"
-            >
-              Receive Purchase Order
-              <ExternalLink className="w-3.5 h-3.5" />
-            </Link>
-            <Link
-              href="/admin/products"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100/60 text-xs font-semibold transition-colors"
-            >
-              Update Variants
-            </Link>
-          </div>
+          <Link
+            href="/admin/products"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-900 text-white hover:bg-amber-800 text-xs font-semibold transition-colors shrink-0"
+          >
+            Go to products
+          </Link>
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* TAB 1: EXECUTIVE OVERVIEW                                           */}
-      {/* =================================================================== */}
+      {/* ================================================================ OVERVIEW */}
       {activeTab === "overview" && (
         <div className="space-y-6">
-          {/* Primary 6 KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-            <KpiCard
-              title="Gross Sales"
-              card={summary?.cards.gross_sales}
-              isCostCard={false}
+            <FigureCard
+              title="Revenue"
+              figureKey="revenue"
+              figure={figures?.revenue}
+              comparedWith={comparedWith}
+              loading={overviewLoading}
+              subtitle="Net sales + delivery charges − refunds"
+            />
+            <FigureCard
+              title="Cost of goods"
+              figureKey="cost_of_goods"
+              figure={figures?.cost_of_goods}
+              comparedWith={comparedWith}
+              loading={overviewLoading}
+              subtitle="What the items sold cost the shop"
+            />
+            <FigureCard
+              title="Gross profit"
+              figureKey="gross_profit"
+              figure={figures?.gross_profit}
+              comparedWith={comparedWith}
+              loading={overviewLoading}
+              badge={figures ? `${formatPercent(figures.gross_margin_percent.value)} margin` : undefined}
+              badgeTone={(figures?.gross_profit.value ?? 0) >= 0 ? "green" : "red"}
+              subtitle="Revenue − cost of goods"
+            />
+            <FigureCard
+              title="Operating costs"
+              figureKey="operating_costs"
+              figure={figures?.operating_costs}
+              comparedWith={comparedWith}
+              loading={overviewLoading}
               subtitle={
-                summary
-                  ? `${formatNumber(summary.counts.orders)} orders · ${formatNumber(
-                      summary.counts.items_sold
-                    )} items sold`
+                figures
+                  ? `Courier ${formatTaka(figures.courier_charges.value)} + expenses ${formatTaka(figures.expenses.value)}`
                   : undefined
               }
-              loading={overviewLoading}
             />
-            <KpiCard
-              title="Net Sales"
-              card={summary?.cards.net_sales}
-              isCostCard={false}
-              subtitle={
-                summary
-                  ? `Avg Order Value: ${formatTaka(summary.counts.average_order_value)}`
-                  : undefined
-              }
+            <FigureCard
+              title="Net profit"
+              figureKey="net_profit"
+              figure={figures?.net_profit}
+              comparedWith={comparedWith}
               loading={overviewLoading}
-            />
-            <KpiCard
-              title="Cost of Goods Sold (COGS)"
-              card={summary?.cards.cost_of_goods_sold}
-              isCostCard={true}
-              subtitle="Snapshotted unit cost × quantity sold"
-              loading={overviewLoading}
-            />
-            <KpiCard
-              title="Gross Profit"
-              card={summary?.cards.gross_profit}
-              isCostCard={false}
-              badgeLabel={
-                summary ? `${formatBp(summary.rates.gross_margin_bp)} margin` : undefined
-              }
-              badgeTone={
-                (summary?.cards.gross_profit.amount ?? 0) >= 0 ? "green" : "red"
-              }
-              subtitle="Net Sales − COGS"
-              loading={overviewLoading}
-            />
-            <KpiCard
-              title="Operating Expenses"
-              card={summary?.cards.operating_expenses}
-              isCostCard={true}
-              badgeLabel={
-                summary ? `${formatBp(summary.rates.expense_ratio_bp)} of net sales` : undefined
-              }
-              badgeTone="amber"
-              subtitle={
-                summary
-                  ? `Courier fees + ${formatNumber(summary.counts.expense_entries)} expense entries`
-                  : undefined
-              }
-              loading={overviewLoading}
-            />
-            <KpiCard
-              title="Net Profit"
-              card={summary?.cards.net_profit}
-              isCostCard={false}
               highlight
-              badgeLabel={
-                summary ? `${formatBp(summary.rates.net_margin_bp)} net margin` : undefined
-              }
-              badgeTone={(summary?.cards.net_profit.amount ?? 0) >= 0 ? "green" : "red"}
-              subtitle="Gross Profit − Operating Expenses"
+              badge={figures ? `${formatPercent(figures.net_margin_percent.value)} margin` : undefined}
+              badgeTone={(figures?.net_profit.value ?? 0) >= 0 ? "green" : "red"}
+              subtitle="What the shop actually made"
+            />
+            <FigureCard
+              title="Orders"
+              figureKey="orders"
+              figure={figures?.orders}
+              comparedWith={comparedWith}
               loading={overviewLoading}
+              subtitle={
+                figures
+                  ? `${formatNumber(figures.items_sold.value)} items · average order ${formatTaka(figures.average_order_value.value)}`
+                  : undefined
+              }
             />
           </div>
 
-          {/* Expandable Secondary Figures & Rates */}
-          <Card className="p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
-                <span>
-                  Discounts:{" "}
-                  <strong className="text-slate-900">
-                    {formatTaka(summary?.cards.discounts.amount)}
-                  </strong>{" "}
-                  ({formatBp(summary?.rates.discount_rate_bp)})
-                </span>
-                <span className="text-slate-300">•</span>
-                <span>
-                  Returns & Refunds:{" "}
-                  <strong className="text-slate-900">
-                    {formatTaka(summary?.cards.returns_and_refunds.amount)}
-                  </strong>{" "}
-                  ({formatBp(summary?.rates.return_rate_bp)})
-                </span>
-                <span className="text-slate-300">•</span>
-                <span>
-                  Courier Fees:{" "}
-                  <strong className="text-slate-900">
-                    {formatTaka(summary?.cards.courier_fees.amount)}
-                  </strong>
-                </span>
-                <span className="text-slate-300">•</span>
-                <span>
-                  Other Expenses:{" "}
-                  <strong className="text-slate-900">
-                    {formatTaka(summary?.cards.other_expenses.amount)}
-                  </strong>
-                </span>
-                <span className="text-slate-300">•</span>
-                <span>
-                  VAT Collected:{" "}
-                  <strong className="text-slate-900">
-                    {formatTaka(summary?.cards.vat_collected.amount)}
-                  </strong>
-                </span>
+          {figures && (
+            <Card className="p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                  <span>
+                    Gross sales <strong className="text-slate-900">{formatTaka(figures.gross_sales.value)}</strong>
+                  </span>
+                  <span>
+                    Discounts <strong className="text-slate-900">{formatTaka(figures.discounts.value)}</strong>
+                  </span>
+                  <span>
+                    Refunds <strong className="text-slate-900">{formatTaka(figures.refunds.value)}</strong>
+                  </span>
+                  <span>
+                    VAT collected <strong className="text-slate-900">{formatTaka(figures.vat_collected.value)}</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMoreFigures((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline cursor-pointer shrink-0"
+                >
+                  {showMoreFigures ? (
+                    <>
+                      Fewer figures <ChevronUp className="w-4 h-4" />
+                    </>
+                  ) : (
+                    <>
+                      More figures <ChevronDown className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowSecondaryCards((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline cursor-pointer shrink-0 ml-2"
-              >
-                {showSecondaryCards ? (
-                  <>
-                    Hide Details <ChevronUp className="w-4 h-4" />
-                  </>
-                ) : (
-                  <>
-                    All 12 Metrics <ChevronDown className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-            </div>
 
-            {showSecondaryCards && summary && (
-              <div className="mt-4 pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                <KpiCard
-                  title="Discounts Given"
-                  card={summary.cards.discounts}
-                  isCostCard={true}
-                  badgeLabel={`${formatBp(summary.rates.discount_rate_bp)} rate`}
-                  badgeTone="amber"
-                />
-                <KpiCard
-                  title="Returns & Refunds"
-                  card={summary.cards.returns_and_refunds}
-                  isCostCard={true}
-                  badgeLabel={`${formatBp(summary.rates.return_rate_bp)} rate`}
-                  badgeTone="red"
-                  subtitle={`${formatNumber(summary.counts.returned_orders)} returned orders · ${formatNumber(
-                    summary.counts.refund_count
-                  )} refunds`}
-                />
-                <KpiCard
-                  title="Shipping Subsidy"
-                  card={shippingSubsidyCard}
-                  isCostCard={true}
-                  subtitle="Courier fees − shipping charged to customers"
-                />
-                <KpiCard
-                  title="Courier Delivery Fees"
-                  card={summary.cards.courier_fees}
-                  isCostCard={true}
-                  subtitle="Auto-aggregated from order shipments"
-                />
-                <KpiCard
-                  title="Recorded Operating Expenses"
-                  card={summary.cards.other_expenses}
-                  isCostCard={true}
-                  subtitle={`${formatNumber(summary.counts.expense_entries)} manual entries`}
-                />
-                <KpiCard
-                  title="VAT Collected (Pass-through)"
-                  card={summary.cards.vat_collected}
-                  isCostCard={false}
-                  subtitle="Excluded from revenue & profit"
-                />
-              </div>
-            )}
-          </Card>
+              {showMoreFigures && (
+                <div className="mt-4 pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {(
+                    [
+                      ["gross_sales", "Gross sales", "Goods at selling price, before discounts, without VAT"],
+                      ["discounts", "Discounts", "Coupons and other discounts given"],
+                      ["net_sales", "Net sales", "Gross sales − discounts"],
+                      ["delivery_income", "Delivery income", "Delivery charges customers paid"],
+                      ["refunds", "Refunds", "Partial refunds on orders that still count as sales"],
+                      ["vat_collected", "VAT collected", "Owed to the government; never income"],
+                      ["customers_paid", "Customers paid", "Everything customers were billed, VAT included"],
+                      ["courier_charges", "Courier charges", "For parcels booked through a courier"],
+                      ["expenses", "Expenses", "Everything entered under Expenses"],
+                      ["items_sold", "Items sold", "Units sold"],
+                      ["average_order_value", "Average order value", "Customers paid ÷ orders"],
+                      ["average_profit_per_order", "Gross profit per order", "Gross profit ÷ orders"],
+                      ["average_net_profit_per_order", "Net profit per order", "Net profit ÷ orders"],
+                    ] as const
+                  ).map(([key, title, subtitle]) => (
+                    <FigureCard
+                      key={key}
+                      title={title}
+                      figureKey={key}
+                      figure={figures[key]}
+                      comparedWith={comparedWith}
+                      subtitle={subtitle}
+                      compact
+                    />
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
 
-          {/* Revenue, COGS, Expenses & Net Profit Timeline */}
+          {/* Chart */}
           <Card>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
               <div>
                 <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <BarChart3 className="w-4 h-4 text-primary" />
-                  Revenue, Cost & Profit Timeline
+                  Revenue, cost and profit over time
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Compare Net Sales, COGS, Operating Expenses, and Net Profit across time buckets.
-                </p>
+                <p className="text-xs text-slate-500 mt-0.5">Hover a bar for the figures.</p>
               </div>
               <div className="flex items-center gap-2">
                 <div className="hidden md:flex items-center gap-3 text-xs mr-2">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-sky-500" /> Net Sales
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-amber-500" /> COGS
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-rose-400" /> OpEx
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500" /> Net Profit
-                  </span>
+                  <Legend className="bg-sky-500" label="Revenue" />
+                  <Legend className="bg-amber-500" label="Cost of goods" />
+                  <Legend className="bg-rose-400" label="Operating costs" />
+                  <Legend className="bg-emerald-500" label="Net profit" />
                 </div>
                 <Select
-                  value={groupBy}
-                  onChange={(e) => setGroupBy(e.target.value as AccountingGroupBy)}
+                  value={group}
+                  onChange={(e) => setGroup(e.target.value as AccountingGroup | "")}
                   className="h-8 text-xs font-semibold w-32"
-                  aria-label="Timeline Group By"
+                  aria-label="Group the chart by"
                 >
-                  <option value="day">By Day</option>
-                  <option value="week">By Week</option>
-                  <option value="month">By Month</option>
-                  <option value="year">By Year</option>
+                  <option value="">Automatic</option>
+                  <option value="day">By day</option>
+                  <option value="week">By week</option>
+                  <option value="month">By month</option>
+                  <option value="year">By year</option>
                 </Select>
               </div>
             </div>
 
-            {overviewLoading ? (
+            {timelineLoading ? (
               <div className="h-56 flex items-center justify-center">
                 <Spinner />
               </div>
-            ) : !timeline?.points?.length ? (
-              <EmptyState
-                icon={BarChart3}
-                title="No timeline data for this period"
-                description="Orders and expenses within the selected date range will populate the timeline."
-              />
+            ) : timelineError ? (
+              <InlineError message={timelineError} />
+            ) : !timeline?.points.length ? (
+              <EmptyState icon={BarChart3} title="Nothing to chart for this period" />
             ) : (
               <div className="space-y-4">
-                <div className="overflow-x-auto pb-2">
-                  <div className="min-w-[600px] h-52 flex items-end gap-2 pt-6 px-2 border-b border-slate-200">
-                    {timeline.points.map((pt) => {
-                      const salesH = Math.max(2, Math.round((pt.net_sales / maxTimelineValue) * 148));
-                      const cogsH = Math.max(2, Math.round((pt.cogs / maxTimelineValue) * 148));
-                      const opexH = Math.max(
-                        2,
-                        Math.round((pt.operating_expenses / maxTimelineValue) * 148)
-                      );
-                      const profitH = Math.max(
-                        2,
-                        Math.round((Math.abs(pt.net_profit) / maxTimelineValue) * 148)
-                      );
-                      return (
-                        <div
-                          key={pt.bucket}
-                          className="flex-1 min-w-[38px] flex flex-col items-center group relative"
-                        >
-                          {/* Hover Tooltip */}
-                          <div className="opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity absolute bottom-full mb-2 z-10 w-48 rounded-xl bg-slate-900 text-white p-2.5 text-[11px] shadow-xl space-y-1">
-                            <div className="font-bold text-white border-b border-white/10 pb-1">
-                              {pt.label} ({pt.orders} orders)
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-sky-300">Net Sales:</span>
-                              <span className="font-mono">{formatTaka(pt.net_sales)}</span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-amber-300">COGS:</span>
-                              <span className="font-mono">{formatTaka(pt.cogs)}</span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-rose-300">OpEx:</span>
-                              <span className="font-mono">{formatTaka(pt.operating_expenses)}</span>
-                            </div>
-                            <div className="flex justify-between border-t border-white/10 pt-1 font-bold">
-                              <span
-                                className={
-                                  pt.net_profit >= 0 ? "text-emerald-300" : "text-rose-300"
-                                }
-                              >
-                                Net Profit:
-                              </span>
-                              <span className="font-mono">{formatTaka(pt.net_profit)}</span>
-                            </div>
-                          </div>
+                <TimelineChart timeline={timeline} />
 
-                          <div className="w-full flex items-end justify-center gap-0.5 h-40">
-                            <div
-                              style={{ height: `${salesH}px` }}
-                              className="w-2 rounded-t-xs bg-sky-500 transition-all"
-                            />
-                            <div
-                              style={{ height: `${cogsH}px` }}
-                              className="w-2 rounded-t-xs bg-amber-500 transition-all"
-                            />
-                            <div
-                              style={{ height: `${opexH}px` }}
-                              className="w-2 rounded-t-xs bg-rose-400 transition-all"
-                            />
-                            <div
-                              style={{ height: `${profitH}px` }}
-                              className={`w-2 rounded-t-xs transition-all ${
-                                pt.net_profit >= 0 ? "bg-emerald-500" : "bg-rose-600"
-                              }`}
-                            />
-                          </div>
-                          <span className="text-[10px] text-slate-500 mt-2 truncate max-w-[54px]">
-                            {pt.label}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Timeline Totals Strip */}
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-slate-50 rounded-xl p-3 text-xs">
-                  <div>
-                    <span className="text-slate-500 block">Period Orders</span>
-                    <strong className="text-slate-900 text-sm tabular-nums">
-                      {formatNumber(timeline.totals.orders)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Total Net Sales</span>
-                    <strong className="text-sky-700 text-sm tabular-nums">
-                      {formatTaka(timeline.totals.net_sales)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Total COGS</span>
-                    <strong className="text-amber-700 text-sm tabular-nums">
-                      {formatTaka(timeline.totals.cogs)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Total OpEx</span>
-                    <strong className="text-rose-700 text-sm tabular-nums">
-                      {formatTaka(timeline.totals.operating_expenses)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Total Net Profit</span>
-                    <strong
-                      className={`text-sm tabular-nums ${
-                        timeline.totals.net_profit >= 0 ? "text-emerald-700" : "text-rose-700"
-                      }`}
-                    >
-                      {formatTaka(timeline.totals.net_profit)}
-                    </strong>
-                  </div>
+                  <TotalCell label="Orders" value={formatNumber(timeline.totals.orders)} />
+                  <TotalCell label="Revenue" value={formatTaka(timeline.totals.revenue)} className="text-sky-700" />
+                  <TotalCell label="Cost of goods" value={formatTaka(timeline.totals.cost_of_goods)} className="text-amber-700" />
+                  <TotalCell
+                    label="Operating costs"
+                    value={formatTaka(timeline.totals.courier_charges + timeline.totals.expenses)}
+                    className="text-rose-700"
+                  />
+                  <TotalCell
+                    label="Net profit"
+                    value={formatTaka(timeline.totals.net_profit)}
+                    className={timeline.totals.net_profit >= 0 ? "text-emerald-700" : "text-rose-700"}
+                  />
                 </div>
               </div>
             )}
           </Card>
 
-          {/* 8-Dimension Profit & Expense Breakdown */}
+          {/* Breakdown */}
           <Card padded={false}>
             <div className="p-5 border-b border-slate-100 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                     <Layers className="w-4 h-4 text-primary" />
-                    Multi-Dimensional Profit & Expense Breakdown
+                    Breakdown
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Drill into profitability, collection rates, courier subsidies, and expenses across 8 dimensions.
-                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">The top 10, with the rest added up as “Others”.</p>
                 </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-500">Sort by:</span>
-                  <Select
-                    value={breakdownSort}
-                    onChange={(e) =>
-                      setBreakdownSort(e.target.value as AccountingBreakdownSort)
-                    }
-                    className="h-8 text-xs font-semibold w-36"
-                    aria-label="Breakdown Sort"
-                  >
-                    <option value="profit">Profit / Amount</option>
-                    <option value="revenue">Revenue</option>
-                    <option value="cost">Cost</option>
-                    <option value="margin">Margin %</option>
-                    <option value="quantity">Quantity / Volume</option>
-                  </Select>
-                </div>
-              </div>
-
-              <Tabs<AccountingBreakdownDimension>
-                value={breakdownBy}
-                onChange={setBreakdownBy}
-                tabs={BREAKDOWN_DIMENSIONS}
-              />
-            </div>
-
-            <BreakdownTable
-              dimension={breakdownBy}
-              data={breakdown}
-              loading={breakdownLoading}
-            />
-          </Card>
-
-          {/* Cash Collection & COD Pipeline */}
-          {collection && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Left: Cash Collected by Method & Outstanding */}
-              <Card className="space-y-5">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                      <Wallet className="w-4 h-4 text-primary" />
-                      Cash Collection & Receivables
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Real money collected from customer payments vs outstanding balances.
-                    </p>
-                  </div>
-                  <Badge tone="green">
-                    Net Collected: {formatTaka(collection.net_cash_collected)}
-                  </Badge>
-                </div>
-
-                <div className="grid grid-cols-3 gap-3 bg-slate-50 rounded-xl p-3.5 text-xs">
-                  <div>
-                    <span className="text-slate-500 block">Gross Collected</span>
-                    <strong className="text-sm font-bold text-slate-900 tabular-nums">
-                      {formatTaka(collection.collected.total)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Refunded Cash</span>
-                    <strong className="text-sm font-bold text-rose-600 tabular-nums">
-                      ({formatTaka(collection.refunded_cash)})
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block">Net Cash Inflow</span>
-                    <strong className="text-sm font-bold text-emerald-700 tabular-nums">
-                      {formatTaka(collection.net_cash_collected)}
-                    </strong>
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 overflow-hidden">
-                  <table className="w-full text-xs">
-                    <THead>
-                      <th className={`${th} w-10 text-center`}>#</th>
-                      <th className={th}>Payment Method</th>
-                      <th className={`${th} text-right`}>Payments</th>
-                      <th className={`${th} text-right`}>Amount Collected</th>
-                    </THead>
-                    <TBody>
-                      {collection.collected.by_method.length === 0 ? (
-                        <tr>
-                          <td colSpan={4} className="py-6 text-center text-xs text-slate-400">
-                            No completed payments in this period.
-                          </td>
-                        </tr>
-                      ) : (
-                        collection.collected.by_method.map((m, idx) => (
-                          <tr key={m.method} className="hover:bg-slate-50/70">
-                            <td className={`${td} text-center text-xs text-slate-400 tabular-nums`}>
-                              {idx + 1}
-                            </td>
-                            <td className={`${td} font-semibold text-slate-900`}>{m.label}</td>
-                            <td className={`${td} text-right tabular-nums`}>
-                              {formatNumber(m.payments)}
-                            </td>
-                            <td className={`${td} text-right font-semibold text-slate-900 tabular-nums`}>
-                              {formatTaka(m.amount)}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </TBody>
-                  </table>
-                </div>
-
-                {/* Outstanding Orders by Status */}
-                <div className="pt-2 border-t border-slate-100 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-700 uppercase tracking-wider">
-                      Outstanding Receivables ({formatNumber(collection.outstanding.orders)} orders)
-                    </span>
-                    <span className="font-bold text-amber-700 tabular-nums">
-                      {formatTaka(collection.outstanding.amount)} due
-                    </span>
-                  </div>
-                  {collection.outstanding.by_status.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {collection.outstanding.by_status.map((st) => (
-                        <div
-                          key={st.status}
-                          className="px-3 py-1.5 rounded-lg bg-amber-50/70 ring-1 ring-amber-200 text-xs flex items-center gap-2"
-                        >
-                          <span className="font-semibold capitalize text-amber-900">
-                            {st.status.replace(/_/g, " ")} ({st.orders}):
-                          </span>
-                          <span className="font-bold text-amber-800 tabular-nums">
-                            {formatTaka(st.amount_due)}
-                          </span>
-                        </div>
+                {breakdownBy !== "expense_category" && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-500">Sort by</span>
+                    <Select
+                      value={breakdownSort}
+                      onChange={(e) => setBreakdownSort(e.target.value as AccountingBreakdownSort)}
+                      className="h-8 text-xs font-semibold w-32"
+                      aria-label="Sort the breakdown by"
+                    >
+                      {SORT_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
                       ))}
-                    </div>
-                  )}
-                </div>
-              </Card>
-
-              {/* Right: COD Pipeline */}
-              <Card className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                      <Truck className="w-4 h-4 text-primary" />
-                      Cash on Delivery (COD) Settlement Pipeline
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Track COD cash collected by couriers, parcels in transit, and net courier payout.
-                    </p>
-                  </div>
-                  <Badge tone="orange">
-                    Net Expected: {formatTaka(collection.cod.net_expected_from_couriers)}
-                  </Badge>
-                </div>
-
-                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden text-sm">
-                  <PipelineRow
-                    label="Total COD Expected (Order Grand Totals)"
-                    amount={collection.cod.expected}
-                    tone="slate"
-                  />
-                  <PipelineRow
-                    label="Delivered & Collected by Couriers"
-                    amount={collection.cod.delivered_collected}
-                    tone="green"
-                  />
-                  <PipelineRow
-                    label="In Transit with Courier"
-                    amount={collection.cod.in_transit_with_courier}
-                    tone="blue"
-                  />
-                  <PipelineRow
-                    label="Awaiting Courier Handover"
-                    amount={collection.cod.awaiting_handover}
-                    tone="amber"
-                  />
-                  <PipelineRow
-                    label="Returned Uncollected"
-                    amount={collection.cod.returned_uncollected}
-                    tone="red"
-                  />
-                  <PipelineRow
-                    label="Less: Courier Delivery Fees Deducted"
-                    amount={collection.cod.courier_fees_deducted}
-                    isDeduction
-                    tone="red"
-                  />
-                  <div className="flex items-center justify-between px-4 py-3 bg-emerald-50/70 font-bold text-slate-900">
-                    <span>Net Payout Expected from Couriers (Delivered − Fees)</span>
-                    <span className="text-emerald-700 tabular-nums">
-                      {formatTaka(collection.cod.net_expected_from_couriers)}
-                    </span>
-                  </div>
-                </div>
-              </Card>
-            </div>
-          )}
-
-          {/* Inventory Valuation & Supplier Payables */}
-          {stock && (
-            <div className="space-y-6">
-              <Card className="space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                      <Boxes className="w-4 h-4 text-primary" />
-                      Inventory Valuation & Supplier Payables
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Live balance-sheet snapshot of on-hand stock cost, retail value, and supplier payables.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="slate">
-                      {formatNumber(stock.current_stock.total_units)} units across{" "}
-                      {formatNumber(stock.current_stock.in_stock_variants)} in-stock variants
-                    </Badge>
-                    {stock.current_stock.variants_without_cost > 0 && (
-                      <Badge tone="amber">
-                        {formatNumber(stock.current_stock.variants_without_cost)} variants missing cost
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                  <div className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/70">
-                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                      Stock Cost Value
-                    </span>
-                    <div className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">
-                      {formatTaka(stock.current_stock.cost_value)}
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">Capital tied in inventory</p>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/70">
-                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                      Stock Retail Value
-                    </span>
-                    <div className="mt-1.5 text-xl font-bold text-sky-700 tabular-nums">
-                      {formatTaka(stock.current_stock.retail_value)}
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">At current selling prices</p>
-                  </div>
-                  <div className="rounded-xl bg-emerald-50/60 p-4 ring-1 ring-emerald-200">
-                    <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">
-                      Potential Profit
-                    </span>
-                    <div className="mt-1.5 text-xl font-bold text-emerald-800 tabular-nums">
-                      {formatTaka(stock.current_stock.potential_profit)}
-                    </div>
-                    <p className="text-[11px] text-emerald-700 mt-0.5">
-                      {formatBp(stock.current_stock.potential_margin_bp)} potential margin
-                    </p>
-                  </div>
-                  <div className="rounded-xl bg-amber-50/60 p-4 ring-1 ring-amber-200">
-                    <span className="text-xs font-semibold text-amber-800 uppercase tracking-wider">
-                      Due to Suppliers
-                    </span>
-                    <div className="mt-1.5 text-xl font-bold text-amber-900 tabular-nums">
-                      {formatTaka(stock.purchases.outstanding_to_suppliers)}
-                    </div>
-                    <p className="text-[11px] text-amber-700 mt-0.5">
-                      All-time purchases: {formatTaka(stock.purchases.all_time_total)}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Top Stock Value Variants Table */}
-                <div className="space-y-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Top Variants by Stock Cost Valuation
-                  </h3>
-                  <div className="rounded-xl border border-slate-200 overflow-hidden">
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[680px]">
-                        <THead>
-                          <th className={`${th} w-12 text-center`}>#</th>
-                          <th className={th}>Product / Variant</th>
-                          <th className={th}>SKU</th>
-                          <th className={`${th} text-right`}>On Hand</th>
-                          <th className={`${th} text-right`}>Unit Cost</th>
-                          <th className={`${th} text-right`}>Selling Price</th>
-                          <th className={`${th} text-right`}>Cost Value</th>
-                          <th className={`${th} text-right`}>Retail Value</th>
-                          <th className={`${th} text-right`}>Potential Profit</th>
-                        </THead>
-                        <TBody>
-                          {stock.top_stock_value.length === 0 ? (
-                            <tr>
-                              <td colSpan={9} className="py-8 text-center text-xs text-slate-400">
-                                No in-stock variants found.
-                              </td>
-                            </tr>
-                          ) : (
-                            stock.top_stock_value.map((v, idx) => (
-                              <tr key={v.variant_id} className="hover:bg-slate-50/70">
-                                <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>
-                                  {idx + 1}
-                                </td>
-                                <td className={td}>
-                                  <div className="font-semibold text-slate-900">{v.product_name}</div>
-                                  {v.title && <div className="text-xs text-slate-500">{v.title}</div>}
-                                </td>
-                                <td className={`${td} font-mono text-xs text-slate-600`}>{v.sku}</td>
-                                <td className={`${td} text-right font-semibold tabular-nums`}>
-                                  {formatNumber(v.stock)}
-                                </td>
-                                <td className={`${td} text-right tabular-nums`}>
-                                  {v.cost_price > 0 ? (
-                                    formatTaka(v.cost_price)
-                                  ) : (
-                                    <Badge tone="amber">Missing</Badge>
-                                  )}
-                                </td>
-                                <td className={`${td} text-right tabular-nums`}>
-                                  {formatTaka(v.selling_price)}
-                                </td>
-                                <td className={`${td} text-right font-semibold text-slate-900 tabular-nums`}>
-                                  {formatTaka(v.cost_value)}
-                                </td>
-                                <td className={`${td} text-right tabular-nums`}>
-                                  {formatTaka(v.retail_value)}
-                                </td>
-                                <td className={`${td} text-right font-semibold text-emerald-700 tabular-nums`}>
-                                  {formatTaka(v.potential_profit)}
-                                </td>
-                              </tr>
-                            ))
-                          )}
-                        </TBody>
-                      </table>
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* =================================================================== */}
-      {/* TAB 2: PROFIT & LOSS (P&L) STATEMENT                                */}
-      {/* =================================================================== */}
-      {activeTab === "pnl" && (
-        <div className="space-y-6">
-          <Card padded={false}>
-            <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <FileText className="w-5 h-5 text-primary" />
-                  Statement of Profit & Loss
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {pnl?.period
-                    ? `${pnl.period.label} (${pnl.period.from} to ${pnl.period.to}) · ${
-                        pnl.basis === "accrual" ? "Accrual Basis" : "Cash Basis"
-                      } · Currency: ${pnl.currency}`
-                    : "Standard accounting income statement with downloadable Excel, CSV, and PDF exports."}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={downloadUrl("/admin/accounting/profit-and-loss", {
-                    ...periodParams,
-                    format: "xlsx",
-                  })}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold shadow-xs transition-colors"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  Export Excel (.xlsx)
-                </a>
-                <a
-                  href={downloadUrl("/admin/accounting/profit-and-loss", {
-                    ...periodParams,
-                    format: "csv",
-                  })}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 text-xs font-semibold transition-colors"
-                >
-                  <Download className="w-4 h-4" />
-                  Export CSV
-                </a>
-                <a
-                  href={downloadUrl("/admin/accounting/profit-and-loss", {
-                    ...periodParams,
-                    format: "pdf",
-                  })}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 text-xs font-semibold shadow-xs transition-colors"
-                >
-                  <FileText className="w-4 h-4" />
-                  Export PDF
-                </a>
-              </div>
-            </div>
-
-            {pnlLoading ? (
-              <div className="py-16 flex justify-center">
-                <Spinner />
-              </div>
-            ) : !pnl ? (
-              <EmptyState
-                icon={FileText}
-                title="Unable to load Profit & Loss statement"
-                description="Please try refreshing or selecting a valid date range."
-              />
-            ) : (
-              <div className="p-5 sm:p-6 space-y-6">
-                <div className="rounded-xl border border-slate-200 overflow-hidden">
-                  <table className="w-full text-sm">
-                    <thead className="bg-slate-50 border-b border-slate-200">
-                      <tr>
-                        <th className={`${th} w-12 text-center`}>#</th>
-                        <th className={th}>Section</th>
-                        <th className={th}>Line Item</th>
-                        <th className={`${th} text-right`}>Amount (BDT)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {pnl.lines.map((line, idx) => {
-                        const isTotal = Boolean(line.is_total);
-                        const isDeduction = Boolean(line.is_deduction);
-                        const isNetProfit = line.code === "net_profit";
-                        const formattedAmount = isDeduction
-                          ? `(${formatTaka(Math.abs(line.amount))})`
-                          : formatTaka(line.amount);
-
-                        return (
-                          <tr
-                            key={line.code}
-                            className={
-                              isNetProfit
-                                ? "bg-brand-50/50 font-bold text-slate-900 border-t-2 border-slate-300"
-                                : isTotal
-                                ? "bg-slate-50/90 font-bold text-slate-900 border-t border-slate-200"
-                                : "hover:bg-slate-50/50"
-                            }
-                          >
-                            <td className="px-4 py-3 text-center text-xs font-semibold text-slate-400 tabular-nums">
-                              {idx + 1}
-                            </td>
-                            <td className="px-4 py-3 text-xs uppercase tracking-wider font-semibold text-slate-400">
-                              {line.section}
-                            </td>
-                            <td
-                              className={`px-4 py-3 ${
-                                isTotal ? "font-bold text-slate-900" : "text-slate-700"
-                              }`}
-                            >
-                              {line.label}
-                            </td>
-                            <td
-                              className={`px-4 py-3 text-right tabular-nums ${
-                                isNetProfit
-                                  ? line.amount >= 0
-                                    ? "text-emerald-700 font-extrabold text-base"
-                                    : "text-rose-700 font-extrabold text-base"
-                                  : isDeduction
-                                  ? "text-rose-600 font-medium"
-                                  : isTotal
-                                  ? "font-bold text-slate-900"
-                                  : "text-slate-800"
-                              }`}
-                            >
-                              {formattedAmount}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Expenses by Category in P&L */}
-                {pnl.expenses_by_category.length > 0 && (
-                  <div className="space-y-3">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Operating Expenses Breakdown by Category
-                    </h3>
-                    <div className="rounded-xl border border-slate-200 overflow-hidden">
-                      <table className="w-full text-sm">
-                        <THead>
-                          <th className={`${th} w-12 text-center`}>#</th>
-                          <th className={th}>Expense Category</th>
-                          <th className={`${th} text-right`}>Entries</th>
-                          <th className={`${th} text-right`}>Amount</th>
-                          <th className={`${th} text-right`}>Share of OpEx</th>
-                        </THead>
-                        <TBody>
-                          {pnl.expenses_by_category.map((cat, idx) => (
-                            <tr key={cat.code} className="hover:bg-slate-50/70">
-                              <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>
-                                {idx + 1}
-                              </td>
-                              <td className={td}>
-                                <div className="flex items-center gap-2 font-semibold text-slate-900">
-                                  <span
-                                    className="w-3 h-3 rounded-full shrink-0"
-                                    style={{ backgroundColor: cat.color || "#64748b" }}
-                                  />
-                                  <span>{cat.name}</span>
-                                </div>
-                              </td>
-                              <td className={`${td} text-right tabular-nums`}>
-                                {formatNumber(cat.entries)}
-                              </td>
-                              <td className={`${td} text-right font-semibold text-slate-900 tabular-nums`}>
-                                {formatTaka(cat.amount)}
-                              </td>
-                              <td className={`${td} text-right tabular-nums`}>
-                                {formatBp(cat.share_bp)}
-                              </td>
-                            </tr>
-                          ))}
-                        </TBody>
-                      </table>
-                    </div>
+                    </Select>
                   </div>
                 )}
               </div>
-            )}
+              <Tabs<AccountingBreakdownBy> value={breakdownBy} onChange={setBreakdownBy} tabs={BREAKDOWN_TABS} />
+            </div>
+            <BreakdownTable data={breakdown} loading={breakdownLoading} />
           </Card>
+
+          {/* Cash and stock */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <CashPanel cash={cash} loading={overviewLoading} />
+            <StockPanel stock={stock} loading={overviewLoading} />
+          </div>
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* TAB 3: OPERATING EXPENSES & CATEGORIES CRUD                         */}
-      {/* =================================================================== */}
+      {/* ================================================================ PROFIT AND LOSS */}
+      {activeTab === "pnl" && (
+        <Card padded={false}>
+          <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <FileText className="w-5 h-5 text-primary" />
+                Profit and loss statement
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {pnl ? formatRange(pnl.period) : "Downloads are in taka."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={downloadUrl("/admin/accounting/profit-and-loss", { ...exportParams, format: "xlsx" })}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold shadow-xs transition-colors"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Excel
+              </a>
+              <a
+                href={downloadUrl("/admin/accounting/profit-and-loss", { ...exportParams, format: "csv" })}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 text-xs font-semibold transition-colors"
+              >
+                <Download className="w-4 h-4" />
+                CSV
+              </a>
+              <a
+                href={downloadUrl("/admin/accounting/profit-and-loss", { ...exportParams, format: "pdf" })}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 text-xs font-semibold shadow-xs transition-colors"
+              >
+                <FileText className="w-4 h-4" />
+                PDF
+              </a>
+            </div>
+          </div>
+
+          {pnlLoading && !pnl ? (
+            <div className="py-16 flex justify-center">
+              <Spinner />
+            </div>
+          ) : !pnl ? (
+            <EmptyState icon={FileText} title="The statement could not be loaded" description="Try Refresh." />
+          ) : (
+            <ProfitAndLossTable pnl={pnl} />
+          )}
+        </Card>
+      )}
+
+      {/* ================================================================ EXPENSES */}
       {activeTab === "expenses" && (
         <div className="space-y-5">
-          {/* Mandatory Courier Fee Guidance Note per ACCOUNTING_API.md Section 11 */}
           <div className="rounded-2xl bg-sky-50/90 ring-1 ring-sky-200 px-4 py-3 text-xs text-sky-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5">
               <Truck className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
               <span>
-                <strong>Note:</strong> Courier delivery fees from order shipments are included in
-                Operating Expenses automatically. Do not re-enter parcel courier fees here unless it
-                is a separate bulk settlement.
+                <strong>Do not enter courier charges for parcels booked through a courier.</strong> They are already
+                counted from the booking. Courier costs for parcels sent some other way are fine (for example under
+                “Transport”).
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -1645,110 +1004,84 @@ export function AccountingWorkspace() {
                 size="sm"
                 icon={FolderKanban}
                 onClick={() => {
-                  openCreateCategory();
+                  startNewCategory();
                   setCategoryModalOpen(true);
                 }}
               >
-                Manage Categories ({categories.length})
+                Categories ({categories.length})
               </Button>
               {can("accounting.create") && (
                 <Button variant="primary" size="sm" icon={Plus} onClick={openCreateExpense}>
-                  Add Expense
+                  Add expense
                 </Button>
               )}
             </div>
           </div>
 
-          {/* Expense Filters & Summary Bar */}
           <Card className="p-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5 flex-1">
                 <SearchInput
                   value={expenseSearch}
-                  onChange={(v) => {
-                    setExpenseSearch(v);
-                    setExpensePage(1);
-                  }}
-                  placeholder="Search reference, title, vendor..."
-                  className="w-full sm:w-64"
+                  onChange={setExpenseSearch}
+                  placeholder="Search description, reference, note"
+                  className="w-full sm:w-72"
                 />
                 <Select
-                  value={expenseFilterCategory}
+                  value={expenseCategoryFilter}
                   onChange={(e) => {
-                    setExpenseFilterCategory(e.target.value);
+                    setExpenseCategoryFilter(e.target.value);
                     setExpensePage(1);
                   }}
                   className="h-10 text-xs w-48"
-                  aria-label="Filter by Category"
+                  aria-label="Category"
                 >
-                  <option value="">All Categories</option>
+                  <option value="">All categories</option>
                   {categories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
                     </option>
                   ))}
                 </Select>
-                <Select
-                  value={expenseFilterMethod}
-                  onChange={(e) => {
-                    setExpenseFilterMethod(e.target.value);
-                    setExpensePage(1);
-                  }}
-                  className="h-10 text-xs w-40"
-                  aria-label="Filter by Payment Method"
-                >
-                  <option value="">All Methods</option>
-                  {PAYMENT_METHODS.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </Select>
               </div>
-
               <div className="flex items-center gap-3 text-xs bg-slate-50 px-3.5 py-2 rounded-xl ring-1 ring-slate-200/80">
                 <span className="text-slate-500">
-                  Matching Entries:{" "}
-                  <strong className="text-slate-900">{formatNumber(expensesSummary.count)}</strong>
+                  Entries <strong className="text-slate-900">{formatNumber(expensesMeta?.total ?? 0)}</strong>
                 </span>
                 <span className="text-slate-300">|</span>
                 <span className="text-slate-500">
-                  Total:{" "}
-                  <strong className="text-slate-900 tabular-nums">
-                    {formatTaka(expensesSummary.total_amount)}
-                  </strong>
+                  Total <strong className="text-slate-900 tabular-nums">{formatTaka(expensesTotal)}</strong>
                 </span>
               </div>
             </div>
           </Card>
 
-          {/* Expenses Table */}
           <TableShell>
             <THead>
               <th className={`${th} w-12 text-center`}>#</th>
-              <th className={th}>Reference</th>
               <th className={th}>Date</th>
-              <th className={th}>Title & Notes</th>
+              <th className={th}>Description</th>
               <th className={th}>Category</th>
-              <th className={th}>Vendor</th>
-              <th className={th}>Method</th>
+              <th className={th}>Paid via</th>
+              <th className={th}>Reference</th>
+              <th className={th}>Recorded by</th>
               <th className={`${th} text-right`}>Amount</th>
               <th className={`${th} text-right`}>Actions</th>
             </THead>
             <TBody>
-              {expensesLoading ? (
+              {expensesLoading && expenses.length === 0 ? (
                 <LoadingRows cols={9} rows={6} />
               ) : expenses.length === 0 ? (
                 <tr>
                   <td colSpan={9}>
                     <EmptyState
                       icon={Receipt}
-                      title="No operating expenses recorded for this filter"
-                      description="Record rent, salaries, Facebook/Google ads, packaging, utilities, and other overhead expenses."
+                      title="No expenses for this period"
+                      description="Rent, salaries, marketing, packaging, utilities: what the shop spends that is not stock."
                       action={
                         can("accounting.create") ? (
                           <Button variant="primary" size="sm" icon={Plus} onClick={openCreateExpense}>
-                            Record First Expense
+                            Add expense
                           </Button>
                         ) : undefined
                       }
@@ -1756,118 +1089,70 @@ export function AccountingWorkspace() {
                   </td>
                 </tr>
               ) : (
-                expenses.map((exp, idx) => {
-                  const rowIndex =
-                    ((expensesMeta?.current_page ?? expensePage) - 1) *
-                      (expensesMeta?.per_page ?? 25) +
-                    idx +
-                    1;
-                  return (
-                    <tr key={exp.id} className="hover:bg-slate-50/70">
-                      <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>
-                        {rowIndex}
-                      </td>
-                      <td className={`${td} font-mono text-xs font-semibold text-slate-800 whitespace-nowrap`}>
-                        {exp.reference_number}
-                      </td>
-                      <td className={`${td} text-xs text-slate-600 whitespace-nowrap`}>
-                        {formatDate(exp.incurred_on)}
-                      </td>
-                      <td className={td}>
-                        <div className="font-semibold text-slate-900">{exp.title}</div>
-                        {exp.notes && (
-                          <div className="text-xs text-slate-500 line-clamp-1">{exp.notes}</div>
+                expenses.map((exp, idx) => (
+                  <tr key={exp.id} className="hover:bg-slate-50/70">
+                    <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>
+                      {((expensesMeta?.current_page ?? 1) - 1) * (expensesMeta?.per_page ?? 25) + idx + 1}
+                    </td>
+                    <td className={`${td} text-xs text-slate-600 whitespace-nowrap`}>{formatDate(exp.spent_on)}</td>
+                    <td className={td}>
+                      <div className="font-semibold text-slate-900">{exp.description}</div>
+                      {exp.note && <div className="text-xs text-slate-500 line-clamp-1">{exp.note}</div>}
+                    </td>
+                    <td className={td}>
+                      {exp.category ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                          {exp.category.name}
+                          {exp.category.deleted && <Badge tone="amber">deleted</Badge>}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className={`${td} text-xs text-slate-600`}>{exp.paid_via || "—"}</td>
+                    <td className={`${td} font-mono text-xs text-slate-600`}>{exp.reference || "—"}</td>
+                    <td className={`${td} text-xs text-slate-600`}>{exp.recorded_by?.name ?? "—"}</td>
+                    <td className={`${td} text-right font-bold text-slate-900 tabular-nums whitespace-nowrap`}>
+                      {formatTaka(exp.amount)}
+                    </td>
+                    <td className={`${td} text-right whitespace-nowrap`}>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        {can("accounting.update") && (
+                          <IconButton label="Edit expense" icon={Edit2} onClick={() => openEditExpense(exp)} />
                         )}
-                      </td>
-                      <td className={td}>
-                        {exp.category ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: exp.category.color || "#64748b" }}
-                            />
-                            <span>{exp.category.name}</span>
-                            {exp.category.is_deleted && (
-                              <Badge tone="amber">Archived</Badge>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-slate-400">Uncategorized</span>
+                        {can("accounting.delete") && (
+                          <IconButton
+                            label="Delete expense"
+                            icon={Trash2}
+                            tone="danger"
+                            onClick={() => setDeletingExpense(exp)}
+                          />
                         )}
-                      </td>
-                      <td className={`${td} text-xs text-slate-600`}>{exp.vendor || "—"}</td>
-                      <td className={td}>
-                        <Badge tone="slate" className="uppercase">
-                          {exp.payment_method}
-                        </Badge>
-                      </td>
-                      <td className={`${td} text-right font-bold text-slate-900 tabular-nums whitespace-nowrap`}>
-                        {formatTaka(exp.amount)}
-                      </td>
-                      <td className={`${td} text-right whitespace-nowrap`}>
-                        <div className="inline-flex items-center justify-end gap-1">
-                          {can("accounting.update") && (
-                            <IconButton
-                              label="Edit Expense"
-                              icon={Edit2}
-                              onClick={() => openEditExpense(exp)}
-                            />
-                          )}
-                          {can("accounting.delete") && (
-                            <IconButton
-                              label="Delete Expense"
-                              icon={Trash2}
-                              tone="danger"
-                              onClick={() => setDeletingExpense(exp)}
-                            />
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
+                      </div>
+                    </td>
+                  </tr>
+                ))
               )}
             </TBody>
           </TableShell>
 
-          <Pagination
-            meta={expensesMeta}
-            onPageChange={(p) => {
-              setExpensePage(p);
-              void loadExpenses(p);
-            }}
-            disabled={expensesLoading}
-          />
+          <Pagination meta={expensesMeta} onPageChange={setExpensePage} syncUrl={false} disabled={expensesLoading} />
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* MODAL: CREATE / EDIT EXPENSE                                        */}
-      {/* =================================================================== */}
+      {/* ================================================================ EXPENSE FORM */}
       <Modal
         open={expenseModalOpen}
         onClose={() => setExpenseModalOpen(false)}
-        title={
-          editingExpense
-            ? `Edit Expense · ${editingExpense.reference_number}`
-            : "Record Operating Expense"
-        }
-        description="Enter amount in BDT (Taka). It is automatically stored in poisha for exact accounting."
+        title={editingExpense ? "Edit expense" : "Record an expense"}
+        description="Enter the amount in taka."
         footer={
           <>
-            <Button
-              variant="secondary"
-              onClick={() => setExpenseModalOpen(false)}
-              disabled={expSaving}
-            >
+            <Button variant="secondary" onClick={() => setExpenseModalOpen(false)} disabled={expSaving}>
               Cancel
             </Button>
-            <Button
-              variant="primary"
-              loading={expSaving}
-              onClick={handleSaveExpense}
-            >
-              {editingExpense ? "Update Expense" : "Save Expense"}
+            <Button variant="primary" loading={expSaving} onClick={() => void handleSaveExpense()}>
+              {editingExpense ? "Save changes" : "Save expense"}
             </Button>
           </>
         }
@@ -1875,378 +1160,264 @@ export function AccountingWorkspace() {
         <form onSubmit={handleSaveExpense} className="space-y-4">
           <InlineError message={expFormError} />
 
-          {editingExpense?.category?.is_deleted && (
+          {editingExpense?.category?.deleted && (
             <div className="rounded-lg bg-amber-50 ring-1 ring-amber-200 px-3 py-2 text-xs text-amber-900">
-              Previous category <strong>{editingExpense.category.name} (deleted)</strong> is no
-              longer active. Please choose an active category below to save changes.
+              This expense is under <strong>{editingExpense.category.name}</strong>, which has been deleted. It stays
+              there unless you choose another category.
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Expense Category" required>
-              <Select
-                value={expCategoryId}
-                onChange={(e) => setExpCategoryId(e.target.value)}
-                required
-              >
-                <option value="">Select category...</option>
-                {categories
-                  .filter((c) => c.is_active || String(c.id) === expCategoryId)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-
-            <Field label="Incurred Date" required>
-              <Input
-                type="date"
-                value={expIncurredOn}
-                onChange={(e) => setExpIncurredOn(e.target.value)}
-                required
-              />
-            </Field>
-          </div>
-
-          <Field label="Expense Title" required>
-            <Input
-              value={expTitle}
-              onChange={(e) => setExpTitle(e.target.value)}
-              placeholder="e.g. Meta Ads boost — Eid campaign"
-              required
-            />
-          </Field>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Amount (BDT)" required>
-              <MoneyInput
-                value={expAmountTaka}
-                onChange={setExpAmountTaka}
-                placeholder="0.00"
-                required
-              />
-            </Field>
-
-            <Field label="Payment Method" required>
-              <Select
-                value={expPaymentMethod}
-                onChange={(e) => setExpPaymentMethod(e.target.value as ExpensePaymentMethod)}
-              >
-                {PAYMENT_METHODS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
+            <Field label="Category" required={!editingExpense?.category?.deleted}>
+              <Select value={expCategoryId} onChange={(e) => setExpCategoryId(e.target.value)}>
+                <option value="">
+                  {editingExpense?.category?.deleted ? `${editingExpense.category.name} (deleted)` : "Choose…"}
+                </option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
                   </option>
                 ))}
               </Select>
             </Field>
+            <Field label="Spent on" required>
+              <Input type="date" value={expSpentOn} max={serverToday()} onChange={(e) => setExpSpentOn(e.target.value)} />
+            </Field>
           </div>
+
+          <Field label="Description" required>
+            <Input
+              value={expDescription}
+              maxLength={255}
+              onChange={(e) => setExpDescription(e.target.value)}
+              placeholder="e.g. Shop rent, November"
+            />
+          </Field>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Vendor / Payee">
-              <Input
-                value={expVendor}
-                onChange={(e) => setExpVendor(e.target.value)}
-                placeholder="e.g. Meta Ireland Ltd."
-              />
+            <Field label="Amount (৳)" required>
+              <MoneyInput value={expAmountTaka} onChange={setExpAmountTaka} />
             </Field>
-
-            <Field label="Receipt URL (optional)">
+            <Field label="Paid via">
               <Input
-                type="url"
-                value={expReceiptUrl}
-                onChange={(e) => setExpReceiptUrl(e.target.value)}
-                placeholder="https://..."
+                value={expPaidVia}
+                maxLength={50}
+                list="accounting-paid-via"
+                onChange={(e) => setExpPaidVia(e.target.value)}
+                placeholder="Cash, bKash, Bank transfer…"
               />
+              <datalist id="accounting-paid-via">
+                {PAID_VIA_SUGGESTIONS.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
             </Field>
           </div>
 
-          <Field label="Notes (optional)">
-            <Textarea
-              rows={3}
-              value={expNotes}
-              onChange={(e) => setExpNotes(e.target.value)}
-              placeholder="Additional context, invoice number, or campaign details..."
-            />
+          <Field label="Reference" hint="A bill, receipt or cheque number">
+            <Input value={expReference} maxLength={100} onChange={(e) => setExpReference(e.target.value)} />
+          </Field>
+
+          <Field label="Note">
+            <Textarea rows={3} value={expNote} maxLength={2000} onChange={(e) => setExpNote(e.target.value)} />
           </Field>
         </form>
       </Modal>
 
-      {/* Delete Expense Confirm */}
       <ConfirmDialog
         open={Boolean(deletingExpense)}
         onClose={() => setDeletingExpense(null)}
         onConfirm={handleConfirmDeleteExpense}
         loading={deletingExpenseBusy}
-        title="Delete Expense Entry?"
+        title="Delete this expense?"
         message={
           deletingExpense ? (
             <span>
-              Delete expense <strong>{deletingExpense.reference_number}</strong> (
-              {deletingExpense.title} — {formatTaka(deletingExpense.amount)})?
+              <strong>{deletingExpense.description}</strong> ({formatTaka(deletingExpense.amount)},{" "}
+              {formatDate(deletingExpense.spent_on)}) will be removed from the list and from every figure.
             </span>
           ) : null
         }
-        confirmLabel="Delete Expense"
+        confirmLabel="Delete expense"
       />
 
-      {/* =================================================================== */}
-      {/* MODAL: EXPENSE CATEGORIES MANAGER                                   */}
-      {/* =================================================================== */}
+      {/* ================================================================ CATEGORIES */}
       <Modal
         open={categoryModalOpen}
         onClose={() => setCategoryModalOpen(false)}
-        title="Expense Categories"
-        description="System categories cannot be deleted or have their code changed, but their display name and color can be customized."
+        title="Expense categories"
+        description="Deleting a category keeps the expenses already under it; they still count."
         size="lg"
       >
         <div className="space-y-6">
-          {/* Category Form */}
-          {(can("accounting.create") || can("accounting.update")) && (
-            <form
-              onSubmit={handleSaveCategory}
-              className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/80 space-y-3"
-            >
+          {(editingCategory ? can("accounting.update") : can("accounting.create")) && (
+            <form onSubmit={handleSaveCategory} className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/80 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  {editingCategory
-                    ? `Editing Category: ${editingCategory.name}`
-                    : "Create Custom Category"}
+                  {editingCategory ? `Editing “${editingCategory.name}”` : "Add a category"}
                 </h3>
-                {editingCategory && (
-                  <button
-                    type="button"
-                    onClick={openCreateCategory}
-                    className="text-xs font-semibold text-primary hover:underline"
-                  >
-                    + New Category Instead
+                {editingCategory && can("accounting.create") && (
+                  <button type="button" onClick={startNewCategory} className="text-xs font-semibold text-primary hover:underline">
+                    Add a new one instead
                   </button>
                 )}
               </div>
-
               <InlineError message={catFormError} />
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Field label="Name" required>
-                  <Input
-                    value={catName}
-                    onChange={(e) => setCatName(e.target.value)}
-                    placeholder="e.g. Influencer Marketing"
-                    required
-                  />
+                  <Input value={catName} maxLength={64} onChange={(e) => setCatName(e.target.value)} placeholder="e.g. Internet" />
                 </Field>
-                <Field
-                  label="Code (slug)"
-                  hint={editingCategory?.is_system ? "System code is locked" : "Auto-generated if blank"}
-                >
-                  <Input
-                    value={catCode}
-                    onChange={(e) => setCatCode(e.target.value)}
-                    placeholder="influencer_marketing"
-                    disabled={Boolean(editingCategory?.is_system)}
-                  />
-                </Field>
-                <Field label="Badge Color">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={catColor}
-                      onChange={(e) => setCatColor(e.target.value)}
-                      className="h-10 w-12 rounded-lg border border-slate-200 cursor-pointer p-1 bg-white"
-                    />
-                    <Input
-                      value={catColor}
-                      onChange={(e) => setCatColor(e.target.value)}
-                      className="font-mono text-xs"
-                    />
-                  </div>
+                <Field label="Description">
+                  <Input value={catDescription} maxLength={255} onChange={(e) => setCatDescription(e.target.value)} />
                 </Field>
               </div>
-
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                <Toggle
-                  checked={catIsActive}
-                  onChange={setCatIsActive}
-                  label="Active category"
-                />
+              <div className="flex justify-end">
                 <Button type="submit" size="sm" variant="primary" loading={catSaving}>
-                  {editingCategory ? "Save Category Changes" : "Create Category"}
+                  {editingCategory ? "Save" : "Add category"}
                 </Button>
               </div>
             </form>
           )}
 
-          {/* Categories Table */}
           <div className="rounded-xl border border-slate-200 overflow-hidden">
             <table className="w-full text-sm">
               <THead>
-                <th className={`${th} w-10 text-center`}>#</th>
                 <th className={th}>Category</th>
-                <th className={th}>Code</th>
                 <th className={`${th} text-right`}>Entries</th>
-                <th className={`${th} text-right`}>Total Spent</th>
-                <th className={th}>Status</th>
+                <th className={`${th} text-right`}>Total (all time)</th>
                 <th className={`${th} text-right`}>Actions</th>
               </THead>
               <TBody>
-                {categories.map((cat, idx) => (
-                  <tr key={cat.id} className="hover:bg-slate-50/70">
-                    <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>
-                      {idx + 1}
-                    </td>
-                    <td className={td}>
-                      <div className="flex items-center gap-2 font-semibold text-slate-900">
-                        <span
-                          className="w-3 h-3 rounded-full shrink-0"
-                          style={{ backgroundColor: cat.color || "#64748b" }}
-                        />
-                        <span>{cat.name}</span>
-                        {cat.is_system && <Badge tone="slate">System</Badge>}
-                      </div>
-                    </td>
-                    <td className={`${td} font-mono text-xs text-slate-500`}>{cat.code}</td>
-                    <td className={`${td} text-right tabular-nums`}>
-                      {formatNumber(cat.expenses_count ?? 0)}
-                    </td>
-                    <td className={`${td} text-right font-semibold tabular-nums`}>
-                      {formatTaka(cat.expenses_sum_amount ?? 0)}
-                    </td>
-                    <td className={td}>
-                      <Badge tone={cat.is_active ? "green" : "slate"}>
-                        {cat.is_active ? "Active" : "Inactive"}
-                      </Badge>
-                    </td>
-                    <td className={`${td} text-right`}>
-                      <div className="inline-flex items-center justify-end gap-1">
-                        {can("accounting.update") && (
-                          <IconButton
-                            label="Edit Category"
-                            icon={Edit2}
-                            onClick={() => openEditCategory(cat)}
-                          />
-                        )}
-                        {can("accounting.delete") && !cat.is_system && (
-                          <IconButton
-                            label="Delete Category"
-                            icon={Trash2}
-                            tone="danger"
-                            onClick={() => setDeletingCategory(cat)}
-                          />
-                        )}
-                      </div>
+                {categories.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-6 text-center text-xs text-slate-400">
+                      No categories yet.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  categories.map((cat) => (
+                    <tr key={cat.id} className="hover:bg-slate-50/70">
+                      <td className={td}>
+                        <div className="font-semibold text-slate-900">{cat.name}</div>
+                        {cat.description && <div className="text-xs text-slate-500">{cat.description}</div>}
+                      </td>
+                      <td className={`${td} text-right tabular-nums`}>{formatNumber(cat.expenses_count ?? 0)}</td>
+                      <td className={`${td} text-right font-semibold tabular-nums`}>{formatTaka(cat.expenses_total ?? 0)}</td>
+                      <td className={`${td} text-right`}>
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {can("accounting.update") && (
+                            <IconButton label="Edit category" icon={Edit2} onClick={() => startEditCategory(cat)} />
+                          )}
+                          {can("accounting.delete") && (
+                            <IconButton
+                              label="Delete category"
+                              icon={Trash2}
+                              tone="danger"
+                              onClick={() => setDeletingCategory(cat)}
+                            />
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </TBody>
             </table>
           </div>
         </div>
       </Modal>
 
-      {/* Delete Category Confirm */}
       <ConfirmDialog
         open={Boolean(deletingCategory)}
         onClose={() => setDeletingCategory(null)}
         onConfirm={handleConfirmDeleteCategory}
         loading={deletingCategoryBusy}
-        title="Delete Expense Category?"
+        title="Delete this category?"
         message={
           deletingCategory ? (
             <span>
-              Delete custom category <strong>{deletingCategory.name}</strong>? Existing expenses
-              will keep their historical category reference.
+              <strong>{deletingCategory.name}</strong> can no longer be chosen for new expenses. Expenses already under
+              it are kept and still count.
             </span>
           ) : null
         }
-        confirmLabel="Delete Category"
+        confirmLabel="Delete category"
       />
     </div>
   );
 }
 
-/* ============================================================================
- * Subcomponents
- * ========================================================================== */
+/* ============================================================================================
+ * Pieces
+ * ========================================================================================== */
 
-/**
- * KPI Card with cost-aware trend arrow coloring per ACCOUNTING_API.md Section 1:
- * - Revenue/profit cards (`isCostCard = false`): up = green, down = red
- * - Cost/deduction cards (`isCostCard = true`): up = amber/red, down = green
- */
-function KpiCard({
+function FigureCard({
   title,
-  card,
-  isCostCard,
-  badgeLabel,
-  badgeTone = "slate",
+  figureKey,
+  figure,
+  comparedWith,
   subtitle,
+  badge,
+  badgeTone = "slate",
   highlight,
   loading,
+  compact,
 }: {
   title: string;
-  card: AccountingCardValue | undefined;
-  isCostCard: boolean;
-  badgeLabel?: string;
-  badgeTone?: "slate" | "green" | "red" | "amber" | "blue" | "orange";
+  figureKey: AccountingFigureKey;
+  figure: AccountingFigure | undefined;
+  comparedWith?: string;
   subtitle?: string;
+  badge?: string;
+  badgeTone?: BadgeTone;
   highlight?: boolean;
   loading?: boolean;
+  compact?: boolean;
 }) {
-  const dir = card?.direction ?? "flat";
-  const changeLabel = formatChangeBp(card);
-
-  let changeToneClass = "text-slate-500 bg-slate-100";
-  if (dir === "up") {
-    changeToneClass = isCostCard
-      ? "text-rose-700 bg-rose-50 ring-1 ring-rose-200"
-      : "text-emerald-700 bg-emerald-50 ring-1 ring-emerald-200";
-  } else if (dir === "down") {
-    changeToneClass = isCostCard
+  const t = trend(figureKey, figure);
+  const chipClass =
+    t?.good === true
       ? "text-emerald-700 bg-emerald-50 ring-1 ring-emerald-200"
-      : "text-rose-700 bg-rose-50 ring-1 ring-rose-200";
-  }
+      : t?.good === false
+        ? "text-rose-700 bg-rose-50 ring-1 ring-rose-200"
+        : "text-slate-500 bg-slate-100";
+  const negative = (figure?.value ?? 0) < 0;
 
   return (
     <Card
       className={
-        highlight
-          ? "ring-2 ring-primary/25 bg-gradient-to-br from-white via-white to-brand-50/30"
-          : undefined
+        highlight ? "ring-2 ring-primary/25 bg-gradient-to-br from-white via-white to-brand-50/30" : compact ? "p-4" : undefined
       }
     >
       <div className="flex items-start justify-between gap-2">
-        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-          {title}
-        </span>
-        {badgeLabel && <Badge tone={badgeTone}>{badgeLabel}</Badge>}
+        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">{title}</span>
+        {badge && <Badge tone={badgeTone}>{badge}</Badge>}
       </div>
 
-      {loading && !card ? (
+      {loading && !figure ? (
         <div className="mt-3 h-8 w-36 rounded-lg bg-slate-100 animate-pulse" />
       ) : (
         <div className="mt-2 flex items-baseline justify-between gap-2">
           <div
-            className={`text-2xl font-extrabold tabular-nums ${
-              card && card.amount < 0 ? "text-rose-600" : "text-slate-900"
+            className={`${compact ? "text-lg" : "text-2xl"} font-extrabold tabular-nums ${
+              negative ? "text-rose-600" : "text-slate-900"
             }`}
           >
-            {formatTaka(card?.amount ?? 0)}
+            {formatFigure(figureKey, figure?.value)}
           </div>
-
-          {card && card.previous_amount !== undefined && (
+          {t && (
             <span
-              className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${changeToneClass}`}
-              title={`Previous period: ${formatTaka(card.previous_amount)}`}
+              className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${chipClass}`}
+              title={`${comparedWith ?? "Previous period"}: ${formatFigure(figureKey, figure?.previous)}`}
             >
-              {dir === "up" ? (
+              {t.direction === "up" ? (
                 <ArrowUpRight className="w-3.5 h-3.5" />
-              ) : dir === "down" ? (
+              ) : t.direction === "down" ? (
                 <ArrowDownRight className="w-3.5 h-3.5" />
               ) : (
                 <Minus className="w-3 h-3" />
               )}
-              {changeLabel}
+              {t.text}
             </span>
           )}
         </div>
@@ -2257,138 +1428,234 @@ function KpiCard({
   );
 }
 
-function PipelineRow({
-  label,
-  amount,
-  isDeduction,
-  tone,
-}: {
-  label: string;
-  amount: number;
-  isDeduction?: boolean;
-  tone: "slate" | "green" | "blue" | "amber" | "red";
-}) {
-  const dotColors = {
-    slate: "bg-slate-400",
-    green: "bg-emerald-500",
-    blue: "bg-sky-500",
-    amber: "bg-amber-500",
-    red: "bg-rose-500",
-  };
+function Legend({ className, label }: { className: string; label: string }) {
   return (
-    <div className="flex items-center justify-between px-4 py-2.5 text-xs hover:bg-slate-50/70">
-      <div className="flex items-center gap-2.5 text-slate-700 font-medium">
-        <span className={`w-2 h-2 rounded-full ${dotColors[tone]}`} />
-        <span>{label}</span>
+    <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+      <span className={`w-2.5 h-2.5 rounded-xs ${className}`} /> {label}
+    </span>
+  );
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** A short x-axis label from the bucket's start date ("1 Nov", "Nov 2026", "2026"); the tooltip has the full one. */
+function axisLabel(period: string, group: AccountingGroup): string {
+  const [y, m, d] = period.split("-").map(Number);
+  if (group === "year") return String(y);
+  if (group === "month") return `${MONTHS[m - 1]} ${y}`;
+  return `${d} ${MONTHS[m - 1]}`;
+}
+
+/** Rounds up to 1, 2, 2.5 or 5 × a power of ten, so the axis shows round amounts. */
+function niceCeiling(value: number): number {
+  if (value <= 0) return 1;
+  const power = 10 ** Math.floor(Math.log10(value));
+  const step = [1, 2, 2.5, 5, 10].find((s) => s * power >= value) ?? 10;
+  return step * power;
+}
+
+/**
+ * Bars per bucket: revenue, cost of goods, operating costs and net profit (red when negative).
+ * Fits the card's width (no sideways scrolling) and keeps the hover details inside the chart,
+ * beside the bar, so nothing is cut off at the edges.
+ */
+function TimelineChart({ timeline }: { timeline: AccountingTimelineResponse }) {
+  const [hovered, setHovered] = useState<number | null>(null);
+  const points = timeline.points;
+  const n = points.length;
+
+  const largest = points.reduce(
+    (m, pt) => Math.max(m, pt.revenue, pt.cost_of_goods, pt.courier_charges + pt.expenses, Math.abs(pt.net_profit)),
+    0
+  );
+
+  if (largest === 0) {
+    return (
+      <div className="h-40 rounded-xl bg-slate-50 flex flex-col items-center justify-center gap-1 text-center">
+        <BarChart3 className="w-5 h-5 text-slate-300" />
+        <p className="text-sm font-medium text-slate-600">No sales or expenses in this period</p>
+        <p className="text-xs text-slate-400">Try another period, or count sales when ordered.</p>
       </div>
-      <span
-        className={`font-semibold tabular-nums ${
-          isDeduction ? "text-rose-600" : "text-slate-900"
-        }`}
-      >
-        {isDeduction ? `(${formatTaka(Math.abs(amount))})` : formatTaka(amount)}
-      </span>
+    );
+  }
+
+  const top = niceCeiling(largest);
+  const ticks = [top, top / 2, 0];
+  const height = (v: number) => (v === 0 ? "0%" : `max(2px, ${(Math.abs(v) / top) * 100}%)`);
+  const labelEvery = Math.max(1, Math.ceil(n / 10));
+
+  /** Keeps a label under its bar but inside the chart at both ends. */
+  const labelStyle = (idx: number): React.CSSProperties => {
+    const centre = ((idx + 0.5) / n) * 100;
+    if (centre < 8) return { left: `${(idx / n) * 100}%` };
+    if (centre > 92) return { right: `${((n - idx - 1) / n) * 100}%` };
+    return { left: `${centre}%`, transform: "translateX(-50%)" };
+  };
+
+  const hoveredPoint = hovered === null ? null : points[hovered];
+  const hoveredCentre = hovered === null ? 0 : ((hovered + 0.5) / n) * 100;
+  // Show the details on whichever side of the bar has more room.
+  const tooltipStyle: React.CSSProperties =
+    hoveredCentre < 50 ? { left: `calc(${hoveredCentre}% + 14px)` } : { right: `calc(${100 - hoveredCentre}% + 14px)` };
+
+  return (
+    <div className="flex gap-2">
+      <div className="relative w-16 shrink-0 h-48 text-[11px] font-medium text-slate-500 tabular-nums" aria-hidden>
+        {ticks.map((t) => (
+          <span key={t} className="absolute right-1 -translate-y-1/2 whitespace-nowrap" style={{ top: `${(1 - t / top) * 100}%` }}>
+            {formatTaka(t)}
+          </span>
+        ))}
+      </div>
+
+      <div className="relative flex-1 min-w-0">
+        <div className="absolute inset-x-0 top-0 h-48 pointer-events-none">
+          {ticks.map((t) => (
+            <div
+              key={t}
+              className={`absolute inset-x-0 border-t ${t === 0 ? "border-slate-300" : "border-dashed border-slate-200"}`}
+              style={{ top: `${(1 - t / top) * 100}%` }}
+            />
+          ))}
+        </div>
+
+        <div className="relative h-48 flex items-end" onMouseLeave={() => setHovered(null)}>
+          {points.map((pt, idx) => {
+            const operating = pt.courier_charges + pt.expenses;
+            return (
+              <div
+                key={pt.period}
+                onMouseEnter={() => setHovered(idx)}
+                className={`flex-1 min-w-0 h-full flex items-end justify-center gap-px px-px rounded-t ${
+                  hovered === idx ? "bg-slate-100/80" : ""
+                }`}
+              >
+                <div style={{ height: height(pt.revenue) }} className="flex-1 max-w-2.5 rounded-t-[2px] bg-sky-500" />
+                <div style={{ height: height(pt.cost_of_goods) }} className="flex-1 max-w-2.5 rounded-t-[2px] bg-amber-500" />
+                <div style={{ height: height(operating) }} className="flex-1 max-w-2.5 rounded-t-[2px] bg-rose-400" />
+                <div
+                  style={{ height: height(pt.net_profit) }}
+                  className={`flex-1 max-w-2.5 rounded-t-[2px] ${pt.net_profit >= 0 ? "bg-emerald-500" : "bg-rose-600"}`}
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="relative h-4 mt-2 text-[11px] font-medium text-slate-600" aria-hidden>
+          {points.map((pt, idx) =>
+            idx % labelEvery === 0 ? (
+              <span key={pt.period} className="absolute whitespace-nowrap" style={labelStyle(idx)}>
+                {axisLabel(pt.period, timeline.group)}
+              </span>
+            ) : null
+          )}
+        </div>
+
+        {hoveredPoint && (
+          <div
+            className="absolute top-0 z-10 w-56 rounded-xl bg-slate-900 text-white p-3 text-xs shadow-xl space-y-1 pointer-events-none"
+            style={tooltipStyle}
+          >
+            <div className="font-bold border-b border-white/10 pb-1.5 mb-1">
+              {hoveredPoint.label}
+              <span className="font-normal text-white/60">
+                {" "}
+                · {formatNumber(hoveredPoint.orders)} {hoveredPoint.orders === 1 ? "order" : "orders"}
+              </span>
+            </div>
+            <TooltipRow tone="text-sky-300" label="Revenue" value={hoveredPoint.revenue} />
+            <TooltipRow tone="text-amber-300" label="Cost of goods" value={hoveredPoint.cost_of_goods} />
+            <TooltipRow
+              tone="text-rose-300"
+              label="Operating costs"
+              value={hoveredPoint.courier_charges + hoveredPoint.expenses}
+            />
+            <div className="border-t border-white/10 pt-1 font-bold">
+              <TooltipRow
+                tone={hoveredPoint.net_profit >= 0 ? "text-emerald-300" : "text-rose-300"}
+                label="Net profit"
+                value={hoveredPoint.net_profit}
+              />
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-/**
- * Renders the 8-dimension breakdown table with `#` row index, `others` summary row, and `totals` footer.
- */
-function BreakdownTable({
-  dimension,
-  data,
-  loading,
-}: {
-  dimension: AccountingBreakdownDimension;
-  data: AccountingBreakdownResponse | null;
-  loading: boolean;
-}) {
-  if (loading) {
+function TooltipRow({ tone, label, value }: { tone: string; label: string; value: number }) {
+  return (
+    <div className="flex justify-between gap-2">
+      <span className={tone}>{label}</span>
+      <span className="font-mono">{formatTaka(value)}</span>
+    </div>
+  );
+}
+
+function TotalCell({ label, value, className = "text-slate-900" }: { label: string; value: string; className?: string }) {
+  return (
+    <div>
+      <span className="text-slate-500 block">{label}</span>
+      <strong className={`text-sm tabular-nums ${className}`}>{value}</strong>
+    </div>
+  );
+}
+
+function BreakdownTable({ data, loading }: { data: AccountingBreakdownResponse | null; loading: boolean }) {
+  if (loading && !data) {
     return (
       <div className="overflow-x-auto">
         <table className="w-full min-w-[680px]">
           <TBody>
-            <LoadingRows cols={8} rows={6} />
+            <LoadingRows cols={8} rows={5} />
           </TBody>
         </table>
       </div>
     );
   }
 
-  const rows = data?.rows ?? [];
-  const others = data?.others ?? null;
-  const totals = data?.totals ?? {};
-
-  if (rows.length === 0) {
-    return (
-      <EmptyState
-        icon={Layers}
-        title="No breakdown records for this period"
-        description="Activity in the selected period will appear here broken down by dimension."
-      />
-    );
+  if (!data || data.rows.length === 0) {
+    return <EmptyState icon={Layers} title="Nothing to break down for this period" />;
   }
 
-  // Expense Category breakdown has a specialized schema
-  if (dimension === "expense_category") {
+  if (data.by === "expense_category") {
     return (
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[640px]">
+        <table className="w-full min-w-[560px]">
           <THead>
             <th className={`${th} w-12 text-center`}>#</th>
-            <th className={th}>Expense Category</th>
+            <th className={th}>Expense category</th>
             <th className={`${th} text-right`}>Entries</th>
             <th className={`${th} text-right`}>Amount</th>
-            <th className={`${th} text-right`}>Share %</th>
+            <th className={`${th} text-right`}>Share</th>
           </THead>
           <TBody>
-            {rows.map((r, idx) => (
-              <tr key={String(r.key)} className="hover:bg-slate-50/70">
-                <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>
-                  {idx + 1}
-                </td>
-                <td className={td}>
-                  <div className="flex items-center gap-2 font-semibold text-slate-900">
-                    {r.color && (
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: r.color }}
-                      />
-                    )}
-                    <span>{r.name}</span>
-                  </div>
-                </td>
-                <td className={`${td} text-right tabular-nums`}>{formatNumber(r.entries ?? 0)}</td>
-                <td className={`${td} text-right font-semibold text-slate-900 tabular-nums`}>
-                  {formatTaka(r.amount ?? 0)}
-                </td>
-                <td className={`${td} text-right tabular-nums`}>{formatBp(r.share_bp)}</td>
+            {data.rows.map((r, idx) => (
+              <tr key={`${r.key ?? "none"}-${idx}`} className="hover:bg-slate-50/70">
+                <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>{idx + 1}</td>
+                <td className={`${td} font-semibold text-slate-900`}>{r.label}</td>
+                <td className={`${td} text-right tabular-nums`}>{formatNumber(r.count)}</td>
+                <td className={`${td} text-right font-semibold text-slate-900 tabular-nums`}>{formatTaka(r.amount)}</td>
+                <td className={`${td} text-right tabular-nums`}>{formatPercent(r.share_percent)}</td>
               </tr>
             ))}
-            {others && (
+            {data.others && (
               <tr className="bg-slate-50/60 text-slate-500 italic">
                 <td className={`${td} text-center text-xs`}>—</td>
-                <td className={td}>{others.name}</td>
-                <td className={`${td} text-right tabular-nums`}>
-                  {formatNumber(others.entries ?? 0)}
-                </td>
-                <td className={`${td} text-right tabular-nums`}>
-                  {formatTaka(others.amount ?? 0)}
-                </td>
-                <td className={`${td} text-right tabular-nums`}>{formatBp(others.share_bp)}</td>
+                <td className={td}>Others ({data.others.rows})</td>
+                <td className={`${td} text-right tabular-nums`}>{formatNumber(data.others.count)}</td>
+                <td className={`${td} text-right tabular-nums`}>{formatTaka(data.others.amount)}</td>
+                <td className={`${td} text-right tabular-nums`}>{formatPercent(data.others.share_percent)}</td>
               </tr>
             )}
             <tr className="bg-slate-100/80 font-bold text-slate-900 border-t border-slate-200">
               <td className={td} />
-              <td className={td}>Total Operating Expenses</td>
-              <td className={`${td} text-right tabular-nums`}>
-                {formatNumber(totals.entries ?? 0)}
-              </td>
-              <td className={`${td} text-right tabular-nums`}>
-                {formatTaka(totals.amount ?? 0)}
-              </td>
-              <td className={`${td} text-right tabular-nums`}>100.0%</td>
+              <td className={td}>Total</td>
+              <td className={`${td} text-right tabular-nums`}>{formatNumber(data.totals.count)}</td>
+              <td className={`${td} text-right tabular-nums`}>{formatTaka(data.totals.amount)}</td>
+              <td className={`${td} text-right tabular-nums`}>100%</td>
             </tr>
           </TBody>
         </table>
@@ -2396,203 +1663,321 @@ function BreakdownTable({
     );
   }
 
-  // Courier breakdown has shipment & COD columns
-  if (dimension === "courier") {
-    return (
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[780px]">
-          <THead>
-            <th className={`${th} w-12 text-center`}>#</th>
-            <th className={th}>Courier</th>
-            <th className={`${th} text-right`}>Shipments</th>
-            <th className={`${th} text-right`}>Delivered / Ret.</th>
-            <th className={`${th} text-right`}>Order Sales</th>
-            <th className={`${th} text-right`}>Shipping Charged</th>
-            <th className={`${th} text-right`}>Courier Fees</th>
-            <th className={`${th} text-right`}>Shipping Subsidy</th>
-            <th className={`${th} text-right`}>COD Collected</th>
-            <th className={`${th} text-right`}>Share</th>
-          </THead>
-          <TBody>
-            {rows.map((r, idx) => (
-              <tr key={String(r.key)} className="hover:bg-slate-50/70">
-                <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>
-                  {idx + 1}
-                </td>
-                <td className={`${td} font-semibold text-slate-900`}>{r.name}</td>
-                <td className={`${td} text-right tabular-nums`}>
-                  {formatNumber(r.shipments ?? 0)}
-                </td>
-                <td className={`${td} text-right tabular-nums text-xs`}>
-                  <span className="text-emerald-700 font-semibold">{r.delivered ?? 0}</span> /{" "}
-                  <span className="text-rose-600">{r.returned ?? 0}</span>
-                </td>
-                <td className={`${td} text-right tabular-nums`}>
-                  {formatTaka(r.net_sales ?? 0)}
-                </td>
-                <td className={`${td} text-right tabular-nums`}>
-                  {formatTaka(r.shipping_charged ?? 0)}
-                </td>
-                <td className={`${td} text-right font-semibold text-rose-600 tabular-nums`}>
-                  {formatTaka(r.courier_fees ?? 0)}
-                </td>
-                <td className={`${td} text-right tabular-nums`}>
-                  {formatTaka(r.shipping_subsidy ?? 0)}
-                </td>
-                <td className={`${td} text-right font-semibold text-emerald-700 tabular-nums`}>
-                  {formatTaka(r.cod_collected ?? 0)}
-                </td>
-                <td className={`${td} text-right tabular-nums`}>{formatBp(r.share_bp)}</td>
-              </tr>
-            ))}
-          </TBody>
-        </table>
-      </div>
-    );
-  }
-
-  // Payment method breakdown includes Collected, Due, Collection Rate
-  if (dimension === "payment_method") {
-    return (
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[780px]">
-          <THead>
-            <th className={`${th} w-12 text-center`}>#</th>
-            <th className={th}>Payment Method</th>
-            <th className={`${th} text-right`}>Orders</th>
-            <th className={`${th} text-right`}>Net Sales</th>
-            <th className={`${th} text-right`}>Collected</th>
-            <th className={`${th} text-right`}>Due</th>
-            <th className={`${th} text-right`}>Collection Rate</th>
-            <th className={`${th} text-right`}>Gross Profit</th>
-            <th className={`${th} text-right`}>Share</th>
-          </THead>
-          <TBody>
-            {rows.map((r, idx) => (
-              <tr key={String(r.key)} className="hover:bg-slate-50/70">
-                <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>
-                  {idx + 1}
-                </td>
-                <td className={`${td} font-semibold text-slate-900`}>{r.name}</td>
-                <td className={`${td} text-right tabular-nums`}>{formatNumber(r.orders ?? 0)}</td>
-                <td className={`${td} text-right font-semibold tabular-nums`}>
-                  {formatTaka(r.net_sales ?? 0)}
-                </td>
-                <td className={`${td} text-right text-emerald-700 font-semibold tabular-nums`}>
-                  {formatTaka(r.collected ?? 0)}
-                </td>
-                <td className={`${td} text-right text-amber-700 tabular-nums`}>
-                  {formatTaka(r.due ?? 0)}
-                </td>
-                <td className={`${td} text-right tabular-nums`}>
-                  {formatBp(r.collection_rate_bp)}
-                </td>
-                <td className={`${td} text-right font-semibold tabular-nums`}>
-                  {formatTaka(r.gross_profit ?? 0)}
-                </td>
-                <td className={`${td} text-right tabular-nums`}>{formatBp(r.share_bp)}</td>
-              </tr>
-            ))}
-          </TBody>
-        </table>
-      </div>
-    );
-  }
-
-  // Standard Product / Category / Brand / Source / Customer Group profit breakdown table
-  const renderStandardRow = (r: AccountingBreakdownRow, idxLabel: React.ReactNode, isMuted = false) => (
-    <tr
-      key={String(r.key)}
-      className={isMuted ? "bg-slate-50/70 text-slate-500 italic" : "hover:bg-slate-50/70"}
-    >
-      <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>
-        {idxLabel}
-      </td>
-      <td className={td}>
-        <div className="font-semibold text-slate-900 flex items-center gap-2">
-          <span>{r.name}</span>
-          {(r.items_without_cost ?? 0) > 0 && (
-            <Badge tone="amber">{r.items_without_cost} no-cost</Badge>
-          )}
-        </div>
-      </td>
-      <td className={`${td} text-right tabular-nums`}>
-        {formatNumber(r.quantity ?? r.orders ?? 0)}
-      </td>
-      <td className={`${td} text-right tabular-nums`}>{formatTaka(r.gross_sales ?? 0)}</td>
-      <td className={`${td} text-right text-rose-600 tabular-nums`}>
-        {formatTaka((r.discounts ?? 0) + (r.returns ?? 0))}
-      </td>
-      <td className={`${td} text-right font-semibold text-slate-900 tabular-nums`}>
-        {formatTaka(r.net_sales ?? 0)}
-      </td>
-      <td className={`${td} text-right text-amber-700 tabular-nums`}>
-        {formatTaka(r.cogs ?? 0)}
-      </td>
-      <td
-        className={`${td} text-right font-bold tabular-nums ${
-          (r.gross_profit ?? 0) >= 0 ? "text-emerald-700" : "text-rose-600"
-        }`}
-      >
-        {formatTaka(r.gross_profit ?? 0)}
-      </td>
-      <td className={`${td} text-right tabular-nums`}>{formatBp(r.margin_bp)}</td>
-      <td className={`${td} text-right tabular-nums`}>{formatBp(r.share_bp)}</td>
-    </tr>
-  );
+  const salesLabel = data.measure === "revenue" ? "Revenue" : "Sales";
+  const totalMargin = data.totals.sales > 0 ? (data.totals.profit / data.totals.sales) * 100 : null;
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[820px]">
+      <table className="w-full min-w-[760px]">
         <THead>
           <th className={`${th} w-12 text-center`}>#</th>
           <th className={th}>Name</th>
-          <th className={`${th} text-right`}>
-            {dimension === "product" || dimension === "category" || dimension === "brand"
-              ? "Units Sold"
-              : "Orders"}
-          </th>
-          <th className={`${th} text-right`}>Gross Sales</th>
-          <th className={`${th} text-right`}>Disc. & Ret.</th>
-          <th className={`${th} text-right`}>Net Sales</th>
-          <th className={`${th} text-right`}>COGS</th>
-          <th className={`${th} text-right`}>Gross Profit</th>
+          <th className={`${th} text-right`}>Orders</th>
+          <th className={`${th} text-right`}>Qty</th>
+          <th className={`${th} text-right`}>{salesLabel}</th>
+          <th className={`${th} text-right`}>Cost</th>
+          <th className={`${th} text-right`}>Profit</th>
           <th className={`${th} text-right`}>Margin</th>
           <th className={`${th} text-right`}>Share</th>
         </THead>
         <TBody>
-          {rows.map((r, idx) => renderStandardRow(r, idx + 1, false))}
-          {others && renderStandardRow(others, "—", true)}
+          {data.rows.map((r, idx) => (
+            <tr key={`${r.key ?? "none"}-${idx}`} className="hover:bg-slate-50/70">
+              <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>{idx + 1}</td>
+              <td className={`${td} font-semibold text-slate-900`}>{r.label}</td>
+              <td className={`${td} text-right tabular-nums`}>{r.orders === undefined ? "—" : formatNumber(r.orders)}</td>
+              <td className={`${td} text-right tabular-nums`}>{r.quantity === undefined ? "—" : formatNumber(r.quantity)}</td>
+              <td className={`${td} text-right font-semibold text-slate-900 tabular-nums`}>{formatTaka(r.sales)}</td>
+              <td className={`${td} text-right text-amber-700 tabular-nums`}>{formatTaka(r.cost)}</td>
+              <td className={`${td} text-right font-bold tabular-nums ${r.profit >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
+                {formatTaka(r.profit)}
+              </td>
+              <td className={`${td} text-right tabular-nums`}>{formatPercent(r.margin_percent)}</td>
+              <td className={`${td} text-right tabular-nums`}>{formatPercent(r.share_percent)}</td>
+            </tr>
+          ))}
+          {data.others && (
+            <tr className="bg-slate-50/60 text-slate-500 italic">
+              <td className={`${td} text-center text-xs`}>—</td>
+              <td className={td}>Others ({data.others.rows})</td>
+              <td className={`${td} text-right tabular-nums`}>
+                {data.others.orders === undefined ? "—" : formatNumber(data.others.orders)}
+              </td>
+              <td className={`${td} text-right tabular-nums`}>
+                {data.others.quantity === undefined ? "—" : formatNumber(data.others.quantity)}
+              </td>
+              <td className={`${td} text-right tabular-nums`}>{formatTaka(data.others.sales)}</td>
+              <td className={`${td} text-right tabular-nums`}>{formatTaka(data.others.cost)}</td>
+              <td className={`${td} text-right tabular-nums`}>{formatTaka(data.others.profit)}</td>
+              <td className={`${td} text-right tabular-nums`}>{formatPercent(data.others.margin_percent)}</td>
+              <td className={`${td} text-right tabular-nums`}>{formatPercent(data.others.share_percent)}</td>
+            </tr>
+          )}
           <tr className="bg-slate-100/80 font-bold text-slate-900 border-t border-slate-200">
             <td className={td} />
             <td className={td}>Total</td>
-            <td className={`${td} text-right tabular-nums`}>
-              {formatNumber(totals.quantity ?? totals.orders ?? 0)}
-            </td>
-            <td className={`${td} text-right tabular-nums`}>
-              {formatTaka(totals.gross_sales ?? 0)}
-            </td>
-            <td className={`${td} text-right text-rose-600 tabular-nums`}>
-              {formatTaka((totals.discounts ?? 0) + (totals.returns ?? 0))}
-            </td>
-            <td className={`${td} text-right tabular-nums`}>
-              {formatTaka(totals.net_sales ?? 0)}
-            </td>
-            <td className={`${td} text-right text-amber-800 tabular-nums`}>
-              {formatTaka(totals.cogs ?? 0)}
-            </td>
-            <td className={`${td} text-right text-emerald-700 tabular-nums`}>
-              {formatTaka(totals.gross_profit ?? 0)}
-            </td>
-            <td className={`${td} text-right tabular-nums`}>
-              {totals.net_sales > 0
-                ? formatBp(Math.round((totals.gross_profit / totals.net_sales) * 10000))
-                : "—"}
-            </td>
-            <td className={`${td} text-right tabular-nums`}>100.0%</td>
+            <td className={`${td} text-right tabular-nums`}>{formatNumber(data.totals.orders)}</td>
+            <td className={`${td} text-right tabular-nums`}>{formatNumber(data.totals.quantity)}</td>
+            <td className={`${td} text-right tabular-nums`}>{formatTaka(data.totals.sales)}</td>
+            <td className={`${td} text-right tabular-nums`}>{formatTaka(data.totals.cost)}</td>
+            <td className={`${td} text-right tabular-nums`}>{formatTaka(data.totals.profit)}</td>
+            <td className={`${td} text-right tabular-nums`}>{formatPercent(totalMargin)}</td>
+            <td className={`${td} text-right tabular-nums`}>100%</td>
           </tr>
         </TBody>
       </table>
+    </div>
+  );
+}
+
+function CashPanel({ cash, loading }: { cash: AccountingCashResponse | null; loading: boolean }) {
+  const collectedShare = cash && cash.sales.billed > 0 ? (cash.sales.collected / cash.sales.billed) * 100 : null;
+
+  return (
+    <Card className="space-y-5">
+      <div>
+        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+          <Wallet className="w-4 h-4 text-primary" />
+          Cash
+        </h2>
+        <p className="text-xs text-slate-500 mt-0.5">What customers were billed for this period’s sales, and how much came in.</p>
+      </div>
+
+      {loading && !cash ? (
+        <div className="h-40 flex items-center justify-center">
+          <Spinner />
+        </div>
+      ) : !cash ? (
+        <p className="text-sm text-slate-500">The cash figures could not be loaded.</p>
+      ) : (
+        <>
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between text-sm">
+              <span className="text-slate-600">
+                Collected <strong className="text-slate-900">{formatTaka(cash.sales.collected)}</strong> of{" "}
+                {formatTaka(cash.sales.billed)}
+              </span>
+              <span className="text-xs font-semibold text-slate-500">{formatPercent(collectedShare)}</span>
+            </div>
+            <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+              <div className="h-full bg-emerald-500" style={{ width: `${Math.min(100, collectedShare ?? 0)}%` }} />
+            </div>
+            {cash.sales.due > 0 && <p className="text-xs text-amber-700">Still due: {formatTaka(cash.sales.due)}</p>}
+          </div>
+
+          <div className="rounded-xl border border-slate-200 overflow-hidden">
+            <table className="w-full text-xs">
+              <THead>
+                <th className={th}>Payment method</th>
+                <th className={`${th} text-right`}>Orders</th>
+                <th className={`${th} text-right`}>Billed</th>
+                <th className={`${th} text-right`}>Collected</th>
+                <th className={`${th} text-right`}>Due</th>
+              </THead>
+              <TBody>
+                {cash.sales.by_payment_method.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 text-center text-xs text-slate-400">
+                      No sales in this period.
+                    </td>
+                  </tr>
+                ) : (
+                  cash.sales.by_payment_method.map((m) => (
+                    <tr key={m.method} className="hover:bg-slate-50/70">
+                      <td className={`${td} font-semibold text-slate-900`}>{m.label}</td>
+                      <td className={`${td} text-right tabular-nums`}>{formatNumber(m.orders)}</td>
+                      <td className={`${td} text-right tabular-nums`}>{formatTaka(m.billed)}</td>
+                      <td className={`${td} text-right text-emerald-700 font-semibold tabular-nums`}>{formatTaka(m.collected)}</td>
+                      <td className={`${td} text-right text-amber-700 tabular-nums`}>{formatTaka(m.due)}</td>
+                    </tr>
+                  ))
+                )}
+              </TBody>
+            </table>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-slate-700 uppercase tracking-wider">Owed right now (any period)</span>
+              <span className="font-bold text-amber-700 tabular-nums">{formatTaka(cash.outstanding.total)}</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <OwedTile label="Not shipped yet" part={cash.outstanding.not_shipped} />
+              <OwedTile label="With the courier" part={cash.outstanding.with_courier} />
+              <OwedTile label="Delivered, not paid" part={cash.outstanding.delivered} urgent />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl bg-slate-50 p-3">
+              <span className="text-slate-500 block">Refunds paid</span>
+              <strong className="text-sm text-rose-600 tabular-nums">{formatTaka(cash.refunds_paid.amount)}</strong>
+              <span className="text-slate-400"> · {formatNumber(cash.refunds_paid.count)}</span>
+            </div>
+            <div className="rounded-xl bg-slate-50 p-3">
+              <span className="text-slate-500 block">Online payments received</span>
+              <strong className="text-sm text-slate-900 tabular-nums">{formatTaka(cash.online_payments_received.amount)}</strong>
+              <span className="text-slate-400"> · {formatNumber(cash.online_payments_received.count)}</span>
+            </div>
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function OwedTile({ label, part, urgent }: { label: string; part: { orders: number; due: number }; urgent?: boolean }) {
+  const highlight = urgent && part.due > 0;
+  return (
+    <div className={`rounded-lg px-3 py-2 ring-1 ${highlight ? "bg-rose-50 ring-rose-200" : "bg-amber-50/60 ring-amber-200"}`}>
+      <div className={`text-[11px] font-semibold ${highlight ? "text-rose-800" : "text-amber-900"}`}>{label}</div>
+      <div className={`text-sm font-bold tabular-nums ${highlight ? "text-rose-700" : "text-amber-800"}`}>{formatTaka(part.due)}</div>
+      <div className="text-[11px] text-slate-500">{formatNumber(part.orders)} orders</div>
+    </div>
+  );
+}
+
+function StockPanel({ stock, loading }: { stock: AccountingStockResponse | null; loading: boolean }) {
+  const margin =
+    stock && stock.on_hand.retail_value > 0 ? (stock.on_hand.potential_profit / stock.on_hand.retail_value) * 100 : null;
+
+  return (
+    <Card className="space-y-5">
+      <div>
+        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+          <Boxes className="w-4 h-4 text-primary" />
+          Stock
+        </h2>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Buying stock is not an expense: it becomes cost of goods when it is sold.
+        </p>
+      </div>
+
+      {loading && !stock ? (
+        <div className="h-40 flex items-center justify-center">
+          <Spinner />
+        </div>
+      ) : !stock ? (
+        <p className="text-sm text-slate-500">The stock figures could not be loaded.</p>
+      ) : (
+        <>
+          <div className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200/70">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Bought in this period</span>
+            <div className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums">{formatTaka(stock.purchases.cost)}</div>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {formatNumber(stock.purchases.units)} units in {formatNumber(stock.purchases.entries)} purchase entries
+            </p>
+          </div>
+
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">On the shelf now</span>
+              <Badge tone="slate">
+                {formatNumber(stock.on_hand.units)} units · {formatNumber(stock.on_hand.variants)} variants
+              </Badge>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200/70">
+                <span className="text-[11px] font-semibold text-slate-500">At cost</span>
+                <div className="text-base font-bold text-slate-900 tabular-nums">{formatTaka(stock.on_hand.cost_value)}</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200/70">
+                <span className="text-[11px] font-semibold text-slate-500">At selling price</span>
+                <div className="text-base font-bold text-sky-700 tabular-nums">{formatTaka(stock.on_hand.retail_value)}</div>
+              </div>
+              <div className="rounded-xl bg-emerald-50/60 p-3 ring-1 ring-emerald-200">
+                <span className="text-[11px] font-semibold text-emerald-700">Potential profit</span>
+                <div className="text-base font-bold text-emerald-800 tabular-nums">{formatTaka(stock.on_hand.potential_profit)}</div>
+                <span className="text-[11px] text-emerald-700">{formatPercent(margin)} of selling price</span>
+              </div>
+            </div>
+            {stock.on_hand.variants_without_cost > 0 && (
+              <p className="mt-3 text-xs text-amber-700 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                {stock.on_hand.variants_without_cost === 1
+                  ? "1 variant in stock has no cost price, so it counts as ৳0 at cost."
+                  : `${formatNumber(stock.on_hand.variants_without_cost)} variants in stock have no cost price, so they count as ৳0 at cost.`}
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function ProfitAndLossTable({ pnl }: { pnl: ProfitAndLossResponse }) {
+  const showPrevious = pnl.previous_period !== null;
+  const statement = pnl.lines.filter((l) => l.kind !== "memo");
+  const memos = pnl.lines.filter((l) => l.kind === "memo");
+
+  const money = (amount: number | null, kind: string) => {
+    if (amount === null) return "—";
+    return kind === "deduction" ? `(${formatTaka(Math.abs(amount))})` : formatTaka(amount);
+  };
+
+  return (
+    <div className="p-5 sm:p-6 space-y-5">
+      <div className="rounded-xl border border-slate-200 overflow-hidden overflow-x-auto">
+        <table className="w-full text-sm min-w-[480px]">
+          <thead className="bg-slate-50 border-b border-slate-200">
+            <tr>
+              <th className={th}>Line</th>
+              <th className={`${th} text-right`}>This period</th>
+              {showPrevious && <th className={`${th} text-right`}>{formatRange(pnl.previous_period)}</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {statement.map((line) => {
+              const isTotal = line.kind === "total";
+              const isSubtotal = line.kind === "subtotal";
+              const isDeduction = line.kind === "deduction";
+              const rowClass = isTotal
+                ? "bg-brand-50/50 font-bold text-slate-900 border-t-2 border-double border-slate-300"
+                : isSubtotal
+                  ? "bg-slate-50/90 font-bold text-slate-900 border-t border-slate-300"
+                  : "hover:bg-slate-50/50";
+              const amountClass = isTotal
+                ? line.amount >= 0
+                  ? "text-emerald-700 font-extrabold text-base"
+                  : "text-rose-700 font-extrabold text-base"
+                : isDeduction
+                  ? "text-rose-600"
+                  : "text-slate-900";
+              return (
+                <tr key={line.key} className={rowClass}>
+                  <td className={`px-4 py-3 ${isDeduction ? "pl-8 text-slate-600" : ""}`}>{line.label}</td>
+                  <td className={`px-4 py-3 text-right tabular-nums ${amountClass}`}>{money(line.amount, line.kind)}</td>
+                  {showPrevious && (
+                    <td className="px-4 py-3 text-right tabular-nums text-slate-500">{money(line.previous, line.kind)}</td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex flex-wrap gap-3 text-xs">
+        <span className="rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2">
+          Gross margin <strong className="text-slate-900">{formatPercent(pnl.gross_margin_percent)}</strong>
+        </span>
+        <span className="rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2">
+          Net margin <strong className="text-slate-900">{formatPercent(pnl.net_margin_percent)}</strong>
+        </span>
+        {memos.map((m) => (
+          <span key={m.key} className="rounded-lg bg-slate-50 ring-1 ring-slate-200 px-3 py-2 text-slate-500">
+            {m.label}: <strong className="text-slate-700">{formatTaka(m.amount)}</strong>
+          </span>
+        ))}
+      </div>
+
+      {pnl.missing_costs.lines > 0 && (
+        <p className="text-xs text-amber-700 flex items-center gap-1.5">
+          <AlertTriangle className="w-3.5 h-3.5" />
+          {formatTaka(pnl.missing_costs.sales)} of sales had no cost price, so profit is shown higher than it really is.
+        </p>
+      )}
     </div>
   );
 }
