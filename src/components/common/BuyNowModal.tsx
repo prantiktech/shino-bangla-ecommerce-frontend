@@ -71,7 +71,7 @@ export function BuyNowModal({
   optionName,
 }: BuyNowModalProps) {
   const router = useRouter();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, sessionEnded } = useAuth();
 
   // State
   const [quantity, setQuantity] = useState(initialQuantity);
@@ -314,6 +314,9 @@ export function BuyNowModal({
             ) {
               setPaymentMethod(res.data.payment_methods[0].method);
             }
+          } else if (!res.success && res.error?.status === 401) {
+            onClose();
+            void sessionEnded();
           } else {
             setQuoteError(!res.success ? (res.error?.message || "Failed to calculate quote") : "Failed quote");
           }
@@ -467,6 +470,10 @@ export function BuyNowModal({
         } catch {
           // ignore
         }
+      } else if (!res.success && res.error?.status === 401) {
+        // Signed out meanwhile (login expired, or the shop blocked the account).
+        onClose();
+        await sessionEnded();
       } else {
         const codeError = !res.success ? res.error?.fields?.phone_code?.[0] : undefined;
         if (codeError) {

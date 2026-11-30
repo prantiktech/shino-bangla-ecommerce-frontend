@@ -50,7 +50,7 @@ interface CheckoutClientProps {
 export function CheckoutClient({ initialAddresses, locations, phoneVerification = false }: CheckoutClientProps) {
   const router = useRouter();
   const { cart, subtotal, clearCart } = useCart();
-  const { user, isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading, sessionEnded } = useAuth();
 
   // Redirect to login if user is not authenticated
   useEffect(() => {
@@ -126,6 +126,10 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
           : { address_id: selectedAddressId };
 
         const res = await getCheckoutQuoteAction(payload);
+        if (!isCancelled && !res.success && res.error?.status === 401) {
+          void sessionEnded();
+          return;
+        }
         if (!isCancelled && res.success && res.data) {
           setQuote(res.data);
           // If current payment method is not in offered payment methods, select the first available
@@ -340,6 +344,9 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
         } catch {
           // ignore
         }
+      } else if (!res.success && res.error?.status === 401) {
+        // Signed out meanwhile (login expired, or the shop blocked the account).
+        await sessionEnded();
       } else {
         const codeError = !res.success ? res.error?.fields?.phone_code?.[0] : undefined;
         if (codeError) {

@@ -96,6 +96,18 @@ async function clearSessionCookies() {
 }
 
 /**
+ * Forget a login the API no longer accepts (expired, signed out elsewhere, or
+ * the customer was blocked). Only cookies holding that dead token go, so a
+ * staff member's admin login in the same browser survives.
+ */
+async function clearDeadSessionCookies(deadToken: string) {
+  const cookieStore = await cookies();
+  for (const name of ["customer_token", "token", "client-token", "admin_token", "admin_client_token"]) {
+    if (cookieStore.get(name)?.value === deadToken) cookieStore.delete(name);
+  }
+}
+
+/**
  * 01. Register new customer account
  * POST /api/v1/auth/register
  */
@@ -552,7 +564,8 @@ export async function getSessionUserAction(): Promise<{ user: User | null; token
     cache: "no-store",
   });
   if (!res.success) {
-    if (res.error?.status === 401) await clearSessionCookies();
+    const deactivated = res.error?.status === 403 && res.error?.details?.code === "ACCOUNT_INACTIVE";
+    if (res.error?.status === 401 || deactivated) await clearDeadSessionCookies(token);
     return { user: null, token: null };
   }
   const user = (res.data?.data ?? res.data) as User;

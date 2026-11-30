@@ -265,6 +265,7 @@ export async function getCheckoutQuoteAction(params: {
       error: {
         message: !res.success ? (res.error?.message || "Failed to calculate checkout quote") : "Failed to calculate checkout quote",
         code: "CHECKOUT_QUOTE_FAILED",
+        status: !res.success ? res.error?.status : undefined,
       },
     };
   } catch (error) {
@@ -417,6 +418,7 @@ export async function buyNowQuoteAction(
       error: {
         message: !res.success ? (res.error?.message || "Failed to get Buy Now quote") : "Failed quote",
         code: "BUY_NOW_QUOTE_FAILED",
+        status: !res.success ? res.error?.status : undefined,
       },
     };
   } catch (error) {
