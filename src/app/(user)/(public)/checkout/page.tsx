@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 import { getSessionUserAction } from "@/app/(user)/actions/auth";
 import { getAddressesAction } from "@/app/(user)/actions/addresses";
 import { getCheckoutLocationsAction } from "@/app/(user)/actions/checkout";
@@ -12,14 +11,11 @@ export const metadata: Metadata = {
 };
 
 export default async function CheckoutPage() {
+  // Visitors check out as guests (2026-11-30); only signed-in shoppers have saved addresses.
   const { user } = await getSessionUserAction();
 
-  if (!user) {
-    redirect("/login?redirect=/checkout");
-  }
-
   const [addressesRes, locationsRes, settingsRes] = await Promise.all([
-    getAddressesAction(),
+    user ? getAddressesAction() : Promise.resolve({ success: true as const, data: [] }),
     getCheckoutLocationsAction(),
     getSettingsAction(),
   ]);

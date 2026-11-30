@@ -3,7 +3,6 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
 import {
   ShieldCheck,
   Truck,
@@ -48,16 +47,10 @@ interface CheckoutClientProps {
 }
 
 export function CheckoutClient({ initialAddresses, locations, phoneVerification = false }: CheckoutClientProps) {
-  const router = useRouter();
   const { cart, subtotal, clearCart } = useCart();
-  const { user, isAuthenticated, isLoading, sessionEnded } = useAuth();
-
-  // Redirect to login if user is not authenticated
-  useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
-      router.push("/login?redirect=/checkout");
-    }
-  }, [isLoading, isAuthenticated, router]);
+  const { user, isAuthenticated, sessionEnded } = useAuth();
+  // Visitors check out as guests: the address form's name and mobile number are who the order is for.
+  const [guestEmail, setGuestEmail] = useState("");
 
   // Shipping Address Selection
   const [selectedAddressId, setSelectedAddressId] = useState<number | null>(
@@ -126,7 +119,7 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
           : { address_id: selectedAddressId };
 
         const res = await getCheckoutQuoteAction(payload);
-        if (!isCancelled && !res.success && res.error?.status === 401) {
+        if (!isCancelled && !res.success && res.error?.status === 401 && isAuthenticated) {
           void sessionEnded();
           return;
         }
@@ -238,7 +231,7 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
         source: "cart",
         name: contactName || null,
         phone: contactPhone || null,
-        email: user?.email || null,
+        email: user?.email || guestEmail.trim() || null,
         address: contactAddress || null,
         note: note || null,
         items,
@@ -246,7 +239,7 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
     }, 1200);
 
     return () => clearTimeout(timer);
-  }, [placedOrder, quote?.items, cart, useNewAddress, selectedAddress, name, phone, line1, area, note, user]);
+  }, [placedOrder, quote?.items, cart, useNewAddress, selectedAddress, name, phone, line1, area, note, user, guestEmail]);
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,8 +252,8 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
       return;
     }
 
-    if (!isAuthenticated) {
-      router.push("/login?redirect=/checkout");
+    if (!isAuthenticated && guestEmail.trim() && !/^\S+@\S+\.\S+$/.test(guestEmail.trim())) {
+      setError("Please enter a valid email address, or leave it empty.");
       return;
     }
 
@@ -268,6 +261,8 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
 
     try {
       const payload: PlaceOrderPayload = {
+        // A visitor is the person on the delivery address.
+        ...(!isAuthenticated ? { name: name.trim(), phone: phone.trim(), ...(guestEmail.trim() ? { email: guestEmail.trim() } : {}) } : {}),
         payment_method: paymentMethod,
         note: note.trim() || undefined,
         ...(needsPhoneCode && currentCode ? { phone_code: currentCode } : {}),
@@ -425,10 +420,14 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-4">
           <Link
-            href={`/orders/${placedOrder.number || placedOrder.order_number}`}
+            href={
+              isAuthenticated
+                ? `/orders/${placedOrder.number || placedOrder.order_number}`
+                : `/track-order?number=${encodeURIComponent(placedOrder.number || placedOrder.order_number || "")}`
+            }
             className="w-full sm:w-auto px-6 py-3 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-all shadow-sm"
           >
-            View Order Details
+            {isAuthenticated ? "View Order Details" : "Track Your Order"}
           </Link>
           <Link
             href="/products"
@@ -452,6 +451,18 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
           Review your items, choose your delivery destination, and confirm your payment method.
         </p>
       </div>
+
+      {!isAuthenticated && (
+        <div className="mb-6 p-4 bg-white border border-slate-200/80 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <span className="text-slate-600">
+            <span className="font-bold text-slate-900">Checking out as a guest.</span> We&apos;ll confirm your order on the mobile number you give
+            below.
+          </span>
+          <Link href="/login?redirect=/checkout" className="font-bold text-primary hover:underline shrink-0">
+            Have an account? Sign in
+          </Link>
+        </div>
+      )}
 
       {error && (
         <div className="mb-6 p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-center gap-3 text-xs font-semibold text-rose-800 animate-in fade-in">
@@ -546,6 +557,22 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
                     />
                   </div>
                 </div>
+
+                {!isAuthenticated && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Email <span className="font-normal text-slate-400">(optional, for the order confirmation)</span>
+                    </label>
+                    <input
+                      type="email"
+                      value={guestEmail}
+                      onChange={(e) => setGuestEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      autoComplete="email"
+                      className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">

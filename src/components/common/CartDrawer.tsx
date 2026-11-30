@@ -13,21 +13,16 @@ import { Button } from "@/components/ui/button";
 import { formatPrice } from "@/lib/utils";
 import { useCart } from "@/context/CartContext";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/context/AuthContext";
 import confetti from "canvas-confetti";
 
 export const CartDrawer: React.FC = () => {
   const router = useRouter();
-  const { isAuthenticated } = useAuth();
   const { cart, isCartOpen, setIsCartOpen, removeFromCart, updateQuantity, subtotal, totalItems } = useCart();
 
+  // Visitors check out as guests too (sign-in is offered on the checkout page).
   const handleCheckout = () => {
     setIsCartOpen(false);
-    if (!isAuthenticated) {
-      router.push("/login?redirect=/checkout");
-    } else {
-      router.push("/checkout");
-    }
+    router.push("/checkout");
   };
 
   return (

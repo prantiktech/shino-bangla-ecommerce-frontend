@@ -8,13 +8,9 @@ import type { NextRequest } from 'next/server';
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // 1. User Protected Routes: /account, /checkout
-  // The payment return page must stay public: guests land there after paying online.
-  const isPublicCheckoutPage = pathname === '/checkout/payment';
-  if (
-    (pathname.startsWith('/account') || pathname.startsWith('/checkout')) &&
-    !isPublicCheckoutPage
-  ) {
+  // 1. User Protected Routes: /account
+  // Checkout is open to visitors too (guest checkout, 2026-11-30), as is the payment return page.
+  if (pathname.startsWith('/account')) {
     const hasUserToken =
       request.cookies.has('token') ||
       request.cookies.has('client-token') ||
@@ -62,7 +58,5 @@ export const config = {
     '/admin/:path*',
     '/account',
     '/account/:path*',
-    '/checkout',
-    '/checkout/:path*',
   ],
 };

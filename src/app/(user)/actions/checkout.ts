@@ -66,6 +66,10 @@ export interface CheckoutAddressPayload {
 }
 
 export interface PlaceOrderPayload {
+  /** A visitor (not signed in) must send their name and mobile number; email is optional. */
+  name?: string;
+  phone?: string;
+  email?: string;
   address_id?: number;
   billing_address_id?: number;
   address?: CheckoutAddressPayload;
@@ -283,19 +287,19 @@ export async function placeOrderAction(payload: PlaceOrderPayload): Promise<Acti
     const guestCartToken =
       cookieStore.get("cart_token")?.value ||
       cookieStore.get("shino_cart_token")?.value;
+    const signedIn = Boolean(cookieStore.get("customer_token")?.value || cookieStore.get("token")?.value);
 
-    // 1. If guest cart token exists in cookie, claim it into the authenticated user
-    if (guestCartToken) {
-      try {
-        await serverPost("CLAIM_CART", undefined, {
-          headers: {
-            "X-Cart-Token": guestCartToken,
-          },
-        });
+    // 1. A signed-in shopper with a visitor cart: fold it into their own. A visitor checks out
+    // that cart itself (sent as X-Cart-Token), so its cookie must stay until the order is placed.
+    if (signedIn && guestCartToken) {
+      const claimed = await serverPost("CLAIM_CART", undefined, {
+        headers: {
+          "X-Cart-Token": guestCartToken,
+        },
+      });
+      if (claimed.success) {
         cookieStore.delete("cart_token");
         cookieStore.delete("shino_cart_token");
-      } catch {
-        // ignore
       }
     }
 
@@ -304,7 +308,8 @@ export async function placeOrderAction(payload: PlaceOrderPayload): Promise<Acti
     const cartData = cartRes.success ? (cartRes.data?.data || cartRes.data) : null;
     const hasItems = cartData && Array.isArray(cartData.items) && cartData.items.length > 0;
 
-    if (!hasItems && payload.items && payload.items.length > 0) {
+    // (Signed in only: a visitor's re-added items would land in a new cart whose token is lost.)
+    if (signedIn && !hasItems && payload.items && payload.items.length > 0) {
       for (const item of payload.items) {
         if (item.variant_id && item.quantity > 0) {
           await serverPost("ADD_CART_ITEM", {
