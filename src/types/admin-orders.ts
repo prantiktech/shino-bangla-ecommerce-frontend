@@ -345,19 +345,29 @@ export interface BusinessApplicationDocument {
   url: string;
 }
 
+/**
+ * A B2B request (quotation) from the storefront's B2B Request form. Requests sent before
+ * 2026-11-30 came from the old wholesale form and also carry type, licence, address and NID files;
+ * new ones leave those null.
+ */
 export interface BusinessApplication {
   id: number;
   status: BusinessApplicationStatus;
   business: {
-    name: string;
-    type: string;
-    type_label: string;
-    trade_license_number: string;
+    /** Company; null when the buyer left it empty. */
+    name: string | null;
+    type: string | null;
+    type_label: string | null;
+    trade_license_number: string | null;
     bin_tin: string | null;
-    address: string;
+    address: string | null;
     district_id: number | null;
     district: string | null;
+    /** Interested products. */
     interested_in: string | null;
+    brand_id: number | null;
+    /** Preferred brand's name; null = any suitable brand. */
+    brand_preference: string | null;
   };
   contact: {
     name: string;

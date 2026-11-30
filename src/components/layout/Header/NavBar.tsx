@@ -10,7 +10,7 @@ import {
   ChevronRight,
   ShoppingBag,
   Gift,
-  Newspaper,
+  Briefcase,
   Layers,
   Menu,
   Tag,
@@ -40,10 +40,10 @@ const QUICK_LINKS = [
     match: (p: string | null) => !!p && (p === "/brands" || p.startsWith("/brand/")),
   },
   {
-    href: "/blogs",
-    label: "Guides",
-    icon: Newspaper,
-    match: (p: string | null) => !!p && p.startsWith("/blogs"),
+    href: "/wholesale",
+    label: "B2B Request",
+    icon: Briefcase,
+    match: (p: string | null) => !!p && p.startsWith("/wholesale"),
   },
 ];
 

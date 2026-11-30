@@ -76,7 +76,7 @@ export async function Footer() {
   const companyLinks: FooterLink[] = [
     ...pages.map((p) => ({ label: p.title, href: `/pages/${p.slug}` })),
     { label: "Guides & Articles", href: "/blogs" },
-    { label: "Wholesale & business", href: "/wholesale" },
+    { label: "B2B Request", href: "/wholesale" },
   ];
 
   const storeName = settings?.store_name || "Nogod Bazar";
