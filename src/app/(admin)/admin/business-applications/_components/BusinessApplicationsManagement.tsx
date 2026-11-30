@@ -334,6 +334,15 @@ export function BusinessApplicationsManagement({
     else if (!opts.silent) error(res.error.message);
   };
 
+  /**
+   * Reload the current page quietly after a change, so the New count, the total and the
+   * "Showing x–y" range always match the server.
+   */
+  const refresh = async (toPage = page) => {
+    if (toPage !== page) setPage(toPage);
+    await load({ page: toPage, silent: true });
+  };
+
   const autoPoll = useAutoPoll(
     async () => {
       await load({ silent: true });
@@ -469,20 +478,16 @@ export function BusinessApplicationsManagement({
           id={viewing}
           onClose={() => setViewing(null)}
           onUpdated={(a) => {
-            setList((l) => {
-              const before = l.data.find((x) => x.id === a.id)?.status;
-              const delta = (before === "new" ? -1 : 0) + (a.status === "new" && before !== "new" ? 1 : 0);
-              const counts = l.meta.counts?.new !== undefined ? { ...l.meta.counts, new: Math.max(0, l.meta.counts.new + delta) } : l.meta.counts;
-              return {
-                data: status && a.status !== status ? l.data.filter((x) => x.id !== a.id) : l.data.map((x) => (x.id === a.id ? { ...x, ...a } : x)),
-                meta: { ...l.meta, counts },
-              };
-            });
+            // Show the change at once, then take the counts and range from the API.
+            setList((l) => ({ ...l, data: l.data.map((x) => (x.id === a.id ? { ...x, ...a } : x)) }));
+            void refresh();
           }}
           onDeleted={(deletedId) => {
             setViewing(null);
-            setList((l) => ({ ...l, data: l.data.filter((x) => x.id !== deletedId), meta: { ...l.meta, total: Math.max(0, l.meta.total - 1) } }));
+            setList((l) => ({ ...l, data: l.data.filter((x) => x.id !== deletedId) }));
             success("Application deleted.");
+            // The last row of a later page: step back so the page isn't left empty.
+            void refresh(list.data.length === 1 && page > 1 ? page - 1 : page);
           }}
         />
       )}
