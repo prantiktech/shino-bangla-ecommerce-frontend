@@ -78,7 +78,7 @@ export function OptionTypesManagement({ initial, initialError }: { initial: Opti
       <PageHeader
         icon={SlidersHorizontal}
         title="Product options"
-        description="Variant dimensions such as Size, Weight or Volume. Each product can vary by one option."
+        description="What shoppers choose between, such as Color, Size or Weight. A product can combine up to 3 (e.g. Color and Size)."
       />
       <NoticeBanner notice={notice ?? (initialError ? { type: "error", message: initialError } : null)} onClose={clear} />
 

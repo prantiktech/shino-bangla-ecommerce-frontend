@@ -37,7 +37,8 @@ import {
   BuyNowPayload,
 } from "@/app/(user)/actions/checkout";
 import { getAddressesAction, Address } from "@/app/(user)/actions/addresses";
-import { getProductBySlugAction, ApiProductVariant } from "@/app/(user)/actions/products";
+import { getProductBySlugAction, ApiProductOption, ApiProductVariant } from "@/app/(user)/actions/products";
+import { OptionPickers } from "@/components/products/OptionPickers";
 import { getSettingsAction } from "@/app/(user)/actions/settings";
 import { PhoneCodeField, normaliseBdMobile } from "@/components/orders/PhoneCodeField";
 
@@ -54,6 +55,8 @@ export interface BuyNowModalProps {
   sku?: string | null;
   variants?: ApiProductVariant[];
   optionName?: string | null;
+  /** Several options (Color and Size): shown as one picker per option. */
+  options?: ApiProductOption[];
 }
 
 export function BuyNowModal({
@@ -69,6 +72,7 @@ export function BuyNowModal({
   sku,
   variants,
   optionName,
+  options,
 }: BuyNowModalProps) {
   const router = useRouter();
   const { user, isAuthenticated, sessionEnded } = useAuth();
@@ -78,6 +82,7 @@ export function BuyNowModal({
   const [activeVariantId, setActiveVariantId] = useState<number>(variantId || 0);
   const [resolvedVariants, setResolvedVariants] = useState<ApiProductVariant[]>(variants || []);
   const [resolvedOptionName, setResolvedOptionName] = useState<string | null>(optionName || null);
+  const [resolvedOptions, setResolvedOptions] = useState<ApiProductOption[]>(options || []);
   const [selectedVariant, setSelectedVariant] = useState<ApiProductVariant | null>(null);
   const [variantLoading, setVariantLoading] = useState(false);
 
@@ -135,6 +140,7 @@ export function BuyNowModal({
     if (variants && variants.length > 0) {
       setResolvedVariants(variants);
       if (optionName) setResolvedOptionName(optionName);
+      setResolvedOptions(options || []);
 
       const targetId = variantId && variantId > 0
         ? variantId
@@ -163,6 +169,7 @@ export function BuyNowModal({
             if (res.data.option?.name) {
               setResolvedOptionName(res.data.option.name);
             }
+            setResolvedOptions(res.data.options || []);
 
             const currentValid = apiVariants.some((v) => v.id === variantId);
             const chosen = currentValid
@@ -186,7 +193,7 @@ export function BuyNowModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, variantId, productSlug, variants, optionName, initialQuantity]);
+  }, [isOpen, variantId, productSlug, variants, optionName, options, initialQuantity]);
 
   // Load locations and user addresses
   useEffect(() => {
@@ -669,7 +676,7 @@ export function BuyNowModal({
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-slate-800 flex items-center gap-1.5">
                       <Tag className="w-3.5 h-3.5 text-primary" />
-                      <span>Choose {resolvedOptionName || "Variant"}:</span>
+                      <span>Choose {resolvedOptions.length > 1 ? "options" : resolvedOptionName || "Variant"}:</span>
                     </span>
                     {selectedVariant && (
                       <span className="text-[11px] font-semibold text-primary">
@@ -677,6 +684,18 @@ export function BuyNowModal({
                       </span>
                     )}
                   </div>
+                  {resolvedOptions.length > 1 ? (
+                    <OptionPickers
+                      size="sm"
+                      options={resolvedOptions}
+                      variants={resolvedVariants}
+                      selected={selectedVariant}
+                      onSelect={(v) => {
+                        setActiveVariantId(v.id);
+                        setSelectedVariant(v);
+                      }}
+                    />
+                  ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {resolvedVariants.map((v) => {
                       const isSelected = activeVariantId === v.id;
@@ -704,6 +723,7 @@ export function BuyNowModal({
                       );
                     })}
                   </div>
+                  )}
                 </div>
               )}
             </div>

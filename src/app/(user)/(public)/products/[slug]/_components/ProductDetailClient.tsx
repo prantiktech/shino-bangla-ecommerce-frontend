@@ -28,6 +28,7 @@ import { getProductReviewsAction, PublicReview } from "@/app/(user)/actions/revi
 import { recordProductViewAction, addToWishlistAction, removeFromWishlistAction } from "@/app/(user)/actions/wishlist";
 import { ProductCard } from "@/components/common/ProductCard";
 import { BuyNowModal } from "@/components/common/BuyNowModal";
+import { OptionPickers } from "@/components/products/OptionPickers";
 import { ReviewFormDialog } from "@/components/reviews/ReviewFormDialog";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
@@ -426,8 +427,20 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
                 </p>
               )}
 
+              {/* Several options (Color and Size): one picker per option. */}
+              {(product.options?.length ?? 0) > 1 && variants.length > 1 && (
+                <div className="pt-2">
+                  <OptionPickers
+                    options={product.options ?? []}
+                    variants={variants}
+                    selected={selectedVariant}
+                    onSelect={handleSelectVariant}
+                  />
+                </div>
+              )}
+
               {/* Variant Selector (e.g. Weight: 1kg, 2kg, 5kg) */}
-              {variants.length > 1 && (
+              {(product.options?.length ?? 0) <= 1 && variants.length > 1 && (
                 <div className="space-y-2 pt-2">
                   <label className="text-xs font-bold text-gray-900 block">
                     Select {product.option?.name || "Option"}:
@@ -817,6 +830,7 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
             sku={selectedVariant?.sku}
             variants={product.variants}
             optionName={product.option?.name}
+            options={product.options}
           />
         )}
       </div>

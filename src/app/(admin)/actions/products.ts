@@ -37,13 +37,22 @@ export interface AdminProductListItem {
   updated_at: string;
 }
 
+export interface AdminProductOption {
+  option_type_id: number;
+  name: string | null;
+  values: { id?: number; value: string; unit?: string | null; label?: string; image?: MediaRef | null; image_id?: number | null }[];
+}
+
 export interface AdminVariant {
   id?: number;
   sku: string;
   is_default?: boolean;
   value?: string | null;
   unit?: string | null;
+  /** The whole combination: "Red / 6 mm". */
   label?: string | null;
+  /** One value per option, in option order (several options: Color, Size...). */
+  values?: { option_type_id?: number; value: string; unit?: string | null }[];
   price: number;
   discount_price?: number | null;
   cost_price?: number | null;
@@ -82,8 +91,11 @@ export interface AdminProductDetail {
   seo_description: string | null;
   seo_keywords: string | null;
   tags: string[];
+  /** The first option (single-option products). */
   option_type_id: number | null;
   option_name: string | null;
+  /** Every option in order (up to 3), each with its values; first-option values may have a picture. */
+  options?: AdminProductOption[];
   variants: AdminVariant[];
   main_image: MediaRef | null;
   gallery: MediaRef[];
@@ -126,6 +138,8 @@ export interface AdminProductPayload {
   main_image_id?: number | null;
   gallery_image_ids?: number[];
   option_type_id?: number | null;
+  /** Several options at once (replaces option_type_id; variants then send `values`). */
+  options?: { option_type_id: number; values: { value: string; unit?: string | null; image_id?: number | null }[] }[];
   variants?: Omit<AdminVariant, "image" | "label" | "is_default">[];
 }
 
