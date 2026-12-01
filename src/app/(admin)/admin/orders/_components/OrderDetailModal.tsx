@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import {
   getAdminOrderAction,
+  getAdminOrdersAction,
   setAdminOrderPaymentAction,
   updateAdminOrderStatusAction,
 } from "@/app/(admin)/actions/orders";
@@ -209,6 +210,8 @@ export function OrderDetailModal({
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<ModalTab>("overview");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  /** How many orders the list search finds for this phone; null until known. */
+  const [phoneOrders, setPhoneOrders] = useState<{ phone: string; total: number } | null>(null);
 
   const [nextStatus, setNextStatus] = useState<OrderStatus | "">("");
   const [note, setNote] = useState("");
@@ -234,6 +237,20 @@ export function OrderDetailModal({
       cancelled = true;
     };
   }, [orderId]);
+
+  // Same search the "orders by this phone" link runs, so the count matches the list it opens.
+  const phone = order?.customer.phone ?? "";
+  useEffect(() => {
+    if (!phone) return;
+    let cancelled = false;
+    getAdminOrdersAction({ q: phone, per_page: 1 }).then((res) => {
+      if (!cancelled && res.success) setPhoneOrders({ phone, total: res.data.meta.total });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [phone]);
+  const phoneOrderCount = phoneOrders && phoneOrders.phone === phone ? phoneOrders.total : null;
 
   const copyText = (key: string, value: string) => {
     if (!value) return;
@@ -1427,7 +1444,10 @@ export function OrderDetailModal({
                         onClick={() => onShowPhoneOrders(order.customer.phone)}
                         className="text-[#FF5B00] font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
-                        All orders by this phone <Search className="w-3 h-3" />
+                        {phoneOrderCount === null
+                          ? "All orders by this phone"
+                          : `${phoneOrderCount} ${phoneOrderCount === 1 ? "order" : "orders"} by this phone`}{" "}
+                        <Search className="w-3 h-3" />
                       </button>
                       {can("fraud.view") && (
                         <button
