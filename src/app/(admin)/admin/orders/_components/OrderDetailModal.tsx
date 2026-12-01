@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   AlertCircle,
   ArrowRight,
@@ -13,7 +12,6 @@ import {
   Clock,
   Copy,
   CreditCard,
-  ExternalLink,
   FileText,
   Globe,
   History,
@@ -26,6 +24,7 @@ import {
   Phone,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   ShoppingBag,
   Sparkles,
@@ -195,11 +194,14 @@ export function OrderDetailModal({
   orderId,
   onClose,
   onChanged,
+  onShowPhoneOrders,
 }: {
   orderId: number;
   onClose: () => void;
   /** Called with the updated order after any change, so the list row can follow. */
   onChanged: (order: AdminOrderDetail) => void;
+  /** Closes the modal and filters the order list down to this phone number. */
+  onShowPhoneOrders: (phone: string) => void;
 }) {
   const can = useCan();
   const [order, setOrder] = useState<AdminOrderDetail | null>(null);
@@ -1420,13 +1422,13 @@ export function OrderDetailModal({
                     </div>
 
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                      <Link
-                        href={`/admin/orders?q=${encodeURIComponent(order.customer.phone)}`}
-                        onClick={onClose}
-                        className="text-[#FF5B00] font-semibold hover:underline inline-flex items-center gap-1"
+                      <button
+                        type="button"
+                        onClick={() => onShowPhoneOrders(order.customer.phone)}
+                        className="text-[#FF5B00] font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
-                        All orders by this phone <ExternalLink className="w-3 h-3" />
-                      </Link>
+                        All orders by this phone <Search className="w-3 h-3" />
+                      </button>
                       {can("fraud.view") && (
                         <button
                           type="button"

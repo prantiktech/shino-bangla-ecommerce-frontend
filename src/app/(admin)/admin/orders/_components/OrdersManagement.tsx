@@ -312,6 +312,17 @@ export function OrdersManagement({
     void load(next, 1, perPage, true);
   };
 
+  /** "All orders by this phone" in the detail modal: drop the other filters and search the phone. */
+  const showPhoneOrders = (phone: string) => {
+    const next: OrderFilters = { ...EMPTY_FILTERS, q: phone };
+    setViewing(null);
+    clear();
+    setFilters(next);
+    setPage(1);
+    syncFiltersToUrl(next, 1, perPage);
+    void load(next, 1, perPage, true);
+  };
+
   /** Keep the list row in step with changes made in the detail modal. */
   const onChanged = (o: AdminOrderDetail) => {
     setList((l) => ({
@@ -806,6 +817,7 @@ export function OrdersManagement({
             }
           }}
           onChanged={onChanged}
+          onShowPhoneOrders={showPhoneOrders}
         />
       )}
     </div>
