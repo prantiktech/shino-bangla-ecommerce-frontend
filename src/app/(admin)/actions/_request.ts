@@ -41,6 +41,8 @@ interface RequestOptions {
   timeout?: number;
   /** Retries on network errors / 5xx. Use 0 for requests that must never be sent twice. */
   retries?: number;
+  /** Extra request headers, e.g. `Idempotency-Key`. */
+  headers?: Record<string, string>;
 }
 
 /** Drop empty query values so the API never sees `?q=&status=`. */
@@ -61,6 +63,7 @@ async function send(method: Method, endpoint: TargetEndpoint, opts: RequestOptio
     cache: "no-store" as const,
     ...(opts.timeout !== undefined && { timeout: opts.timeout }),
     ...(opts.retries !== undefined && { retries: opts.retries }),
+    ...(opts.headers !== undefined && { headers: opts.headers }),
   };
   switch (method) {
     case "GET":

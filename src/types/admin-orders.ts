@@ -26,7 +26,14 @@ export type PaymentStatus =
 
 export type PaymentMethod = "cod" | "bank_transfer" | "sslcommerz";
 
-export type OrderSource = "cart" | "buy_now";
+/** `staff` = placed by staff from the admin panel (Create Order); `placed_by` says who. */
+export type OrderSource = "cart" | "buy_now" | "staff";
+
+/** The staff member who placed an order for the customer; null when the customer ordered themselves. */
+export type OrderPlacedBy = { id: number; name: string } | null;
+
+/** The last staff member who changed the order's status or payment; null until one has. */
+export type OrderHandledBy = { id: number; name: string; at: string } | null;
 
 export type CourierKey = "steadfast" | "pathao" | "redx";
 
@@ -76,6 +83,8 @@ export interface AdminOrderRow {
   payment_status: PaymentStatus;
   payment_method: PaymentMethod;
   source: OrderSource;
+  placed_by?: OrderPlacedBy;
+  handled_by?: OrderHandledBy;
   customer: { id: number | null; is_guest: boolean; name: string; phone: string };
   district: string | null;
   item_count: number;
@@ -123,6 +132,8 @@ export interface AdminOrderDetail {
   payment_method: PaymentMethod;
   payment_method_label: string;
   source: OrderSource;
+  placed_by?: OrderPlacedBy;
+  handled_by?: OrderHandledBy;
   customer: {
     id: number | null;
     is_guest: boolean;
@@ -162,6 +173,97 @@ export interface AdminOrderDetail {
   delivered_at: string | null;
   cancelled_at: string | null;
   history: { from: OrderStatus | null; to: OrderStatus; note: string | null; by: string | null; at: string }[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Create Order (staff place an order for a customer)                  */
+/* ------------------------------------------------------------------ */
+
+/** GET /admin/orders/variants — a product option that can be ordered, at today's price. */
+export interface OrderableVariant {
+  variant_id: number;
+  product_id: number;
+  name: string;
+  label: string | null;
+  sku: string;
+  image: string | null;
+  price: number;
+  compare_at: number | null;
+  stock: number;
+  min_order_qty: number;
+  max_order_qty: number | null;
+}
+
+export interface StaffOrderItemInput {
+  variant_id: number;
+  quantity: number;
+}
+
+export interface StaffOrderQuoteInput {
+  items: StaffOrderItemInput[];
+  phone?: string;
+  email?: string;
+  district_id?: number | null;
+  coupon_code?: string;
+  /** Poisha; replaces the zone's delivery charge (0 = free). */
+  shipping_charge?: number | null;
+}
+
+export interface StaffOrderQuoteItem {
+  variant_id: number;
+  product_id: number | null;
+  name: string;
+  slug: string | null;
+  label: string | null;
+  sku: string;
+  quantity: number;
+  unit_price: number;
+  compare_at: number | null;
+  discount: number;
+  vat_rate_bp: number;
+  vat: number;
+  line_total: number;
+  image: string | null;
+  stock: number;
+  min_order_qty: number;
+  max_order_qty: number | null;
+}
+
+/** POST /admin/orders/quote */
+export interface StaffOrderQuote {
+  items: StaffOrderQuoteItem[];
+  coupon: { code: string; discount: number } | null;
+  coupon_error: string | null;
+  shipping: {
+    zone_id: number | null;
+    zone_name: string | null;
+    charge: number;
+    free_applied: boolean;
+    delivery_days_min: number | null;
+    delivery_days_max: number | null;
+    overridden?: boolean;
+  } | null;
+  totals: { subtotal: number; discount: number; vat: number; shipping: number; grand_total: number };
+  weight_grams: number;
+  payment_methods: { method: PaymentMethod; label: string; is_online: boolean; instructions: string | null }[];
+  /** The registered customer the phone (or email) belongs to; null = guest order. */
+  customer: { id: number; name: string; phone: string | null; email: string | null; is_active: boolean } | null;
+}
+
+/** POST /admin/orders */
+export interface StaffOrderPayload {
+  items: StaffOrderItemInput[];
+  name: string;
+  phone: string;
+  email?: string;
+  address: { line1: string; line2?: string; area?: string; district_id: number | null; postcode?: string };
+  coupon_code?: string;
+  shipping_charge?: number | null;
+  payment_method: "cod" | "bank_transfer";
+  payment_status?: "unpaid" | "paid" | "partially_paid";
+  /** Poisha received so far; only with partially_paid. */
+  amount?: number;
+  note?: string;
 }
 
 export interface OrdersSummary {

@@ -4,10 +4,14 @@ import { adminList, adminRequest, QueryParams } from "./_request";
 import type {
   AdminOrderDetail,
   AdminOrderRow,
+  OrderableVariant,
   OrdersSummary,
   ShipmentBookingPayload,
   ShipmentScanPayload,
   ShipmentScanResult,
+  StaffOrderPayload,
+  StaffOrderQuote,
+  StaffOrderQuoteInput,
 } from "@/types/admin-orders";
 
 /** Couriers can take a few seconds to answer; never resend a booking automatically. */
@@ -24,6 +28,31 @@ export async function getAdminOrdersAction(params?: QueryParams) {
 /** GET /admin/orders/summary — counts per step and payment status, sales total and average for a period. */
 export async function getAdminOrdersSummaryAction(params?: { from?: string; to?: string }) {
   return adminRequest<OrdersSummary>("GET", "GET_ADMIN_ORDERS_SUMMARY", "Failed to load the order summary", { params });
+}
+
+/** GET /admin/orders/variants — Create Order product search (needs orders.create). */
+export async function searchOrderableVariantsAction(q: string) {
+  return adminRequest<OrderableVariant[]>("GET", "GET_ADMIN_ORDERABLE_VARIANTS", "Failed to search products", {
+    params: { q: q.trim() },
+  });
+}
+
+/** POST /admin/orders/quote — totals so far, and whose account the order will go to. */
+export async function quoteAdminOrderAction(input: StaffOrderQuoteInput) {
+  return adminRequest<StaffOrderQuote>("POST", "QUOTE_ADMIN_ORDER", "Failed to work out the totals", { body: input });
+}
+
+/**
+ * POST /admin/orders — staff place an order for a customer. Never retried automatically;
+ * the Idempotency-Key makes a repeated click return the same order.
+ */
+export async function createAdminOrderAction(payload: StaffOrderPayload, idempotencyKey: string) {
+  return adminRequest<AdminOrderDetail>("POST", "CREATE_ADMIN_ORDER", "Failed to place the order", {
+    body: payload,
+    retries: 0,
+    timeout: 30000,
+    headers: { "Idempotency-Key": idempotencyKey },
+  });
 }
 
 export async function getAdminOrderAction(id: number | string) {

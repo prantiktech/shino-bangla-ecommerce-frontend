@@ -126,7 +126,7 @@ const BREAKDOWN_TABS: { value: AccountingBreakdownBy; label: string }[] = [
   { value: "product", label: "Product" },
   { value: "category", label: "Category" },
   { value: "payment_method", label: "Payment method" },
-  { value: "source", label: "Cart / Buy Now" },
+  { value: "source", label: "Order source" },
   { value: "district", label: "District" },
   { value: "expense_category", label: "Expense category" },
 ];

@@ -32,6 +32,7 @@ import {
   Truck,
   Undo2,
   User,
+  UserCheck,
   XCircle,
 } from "lucide-react";
 import {
@@ -62,6 +63,7 @@ import {
   ORDER_STATUS_META,
   PAYMENT_STATUS_META,
   metaFor,
+  orderSourceLabel,
   timeAgo,
 } from "@/app/(admin)/components/order-meta";
 import { useCan } from "@/app/(admin)/components/permissions";
@@ -489,7 +491,11 @@ export function OrderDetailModal({
         description={
           order
             ? `Placed ${formatDateTime(order.placed_at)} (${timeAgo(order.placed_at)}) · ${
-                order.source === "buy_now" ? "Express Buy Now" : "Standard Cart Checkout"
+                order.placed_by
+                  ? `Created by ${order.placed_by.name}`
+                  : order.source === "buy_now"
+                  ? "Express Buy Now"
+                  : "Standard Cart Checkout"
               }`
             : undefined
         }
@@ -563,8 +569,28 @@ export function OrderDetailModal({
 
                 <span className="inline-flex items-center gap-1 text-xs font-medium bg-white/10 text-slate-200 px-2.5 py-1 rounded-lg">
                   <ShoppingBag className="w-3.5 h-3.5 text-sky-400" />
-                  {order.source === "buy_now" ? "Buy Now" : "Cart"}
+                  {orderSourceLabel(order.source)}
                 </span>
+
+                {order.placed_by && (
+                  <span
+                    className="inline-flex items-center gap-1 text-xs font-medium bg-white/10 text-slate-200 px-2.5 py-1 rounded-lg"
+                    title="The staff member who placed this order for the customer"
+                  >
+                    <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    Created by {order.placed_by.name}
+                  </span>
+                )}
+
+                {order.handled_by && (
+                  <span
+                    className="inline-flex items-center gap-1 text-xs font-medium bg-white/10 text-slate-200 px-2.5 py-1 rounded-lg"
+                    title={`Last changed ${formatDateTime(order.handled_by.at)}`}
+                  >
+                    <User className="w-3.5 h-3.5 text-sky-400" />
+                    Handled by {order.handled_by.name}
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">

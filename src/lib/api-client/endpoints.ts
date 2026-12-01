@@ -151,6 +151,8 @@ export const ApiEndpoints = {
   // 15 · Back Office: Orders
   GET_ADMIN_ORDERS: '/admin/orders',
   CREATE_ADMIN_ORDER: '/admin/orders',
+  GET_ADMIN_ORDERABLE_VARIANTS: '/admin/orders/variants',
+  QUOTE_ADMIN_ORDER: '/admin/orders/quote',
   GET_ADMIN_ORDER: '/admin/orders/:id',
   UPDATE_ADMIN_ORDER_STATUS: '/admin/orders/:id/status',
   UPDATE_ADMIN_ORDER_PAYMENT: '/admin/orders/:id/payment',

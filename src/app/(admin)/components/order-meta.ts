@@ -4,6 +4,7 @@ import type {
   BusinessApplicationStatus,
   CourierKey,
   IncompleteOrderStatus,
+  OrderSource,
   OrderStatus,
   PaymentMethod,
   PaymentStatus,
@@ -67,6 +68,18 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   bank_transfer: "Bank transfer",
   sslcommerz: "Online (SSLCommerz)",
 };
+
+/** Where an order came from: short (badges, filters) and long (subtitles). */
+export const ORDER_SOURCE_LABELS: Record<OrderSource, { short: string; long: string }> = {
+  cart: { short: "Cart", long: "Cart Checkout" },
+  buy_now: { short: "Buy Now", long: "Express Buy Now" },
+  staff: { short: "Staff", long: "Created by staff" },
+};
+
+export function orderSourceLabel(source: OrderSource | string | null | undefined, length: "short" | "long" = "short"): string {
+  const meta = ORDER_SOURCE_LABELS[source as OrderSource];
+  return meta ? meta[length] : (source ?? "");
+}
 
 export const COURIERS: { key: CourierKey; label: string }[] = [
   { key: "steadfast", label: "Steadfast" },
