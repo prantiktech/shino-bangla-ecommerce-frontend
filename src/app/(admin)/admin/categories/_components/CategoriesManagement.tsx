@@ -15,8 +15,6 @@ import {
   AlertCircle,
   X,
   Search,
-  Upload,
-  Image as ImageIcon,
   Sparkles,
   Layers,
   ArrowRight,
@@ -33,7 +31,12 @@ import {
   getAdminCategoriesAction,
   getAdminCategoryDetailAction,
 } from "@/app/(admin)/actions/categories";
-import { uploadAdminMediaAction } from "@/app/(admin)/actions/media";
+import { ImageUpload, type MediaValue } from "@/app/(admin)/components/ui";
+
+/** The category's icon or banner as the shared image upload box expects it. */
+function toMediaValue(image: AdminCategoryResource["icon"]): MediaValue | null {
+  return image ? { id: image.id, url: image.url, alt: image.alt ?? undefined } : null;
+}
 
 interface CategoriesManagementProps {
   initialCategories: AdminCategoryResource[];
@@ -62,10 +65,8 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
   const [seoTitle, setSeoTitle] = useState("");
   const [seoDescription, setSeoDescription] = useState("");
   const [seoKeywords, setSeoKeywords] = useState("");
-  const [iconImageId, setIconImageId] = useState<number | null>(null);
-  const [iconPreviewUrl, setIconPreviewUrl] = useState<string | null>(null);
-  const [bannerImageId, setBannerImageId] = useState<number | null>(null);
-  const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
+  const [icon, setIcon] = useState<MediaValue | null>(null);
+  const [banner, setBanner] = useState<MediaValue | null>(null);
 
   // Move Form State
   const [moveParentId, setMoveParentId] = useState<number>(0);
@@ -73,8 +74,6 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
 
   // Loading States
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isUploadingIcon, setIsUploadingIcon] = useState(false);
-  const [isUploadingBanner, setIsUploadingBanner] = useState(false);
 
   // Slug generator helper
   const handleNameChange = (val: string, isCreate: boolean) => {
@@ -103,10 +102,8 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
     setSeoTitle("");
     setSeoDescription("");
     setSeoKeywords("");
-    setIconImageId(null);
-    setIconPreviewUrl(null);
-    setBannerImageId(null);
-    setBannerPreviewUrl(null);
+    setIcon(null);
+    setBanner(null);
     setIsCreateModalOpen(true);
   };
 
@@ -133,10 +130,8 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
     setSeoTitle(cat.seo_title || "");
     setSeoDescription(cat.seo_description || "");
     setSeoKeywords(cat.seo_keywords || "");
-    setIconImageId(cat.icon?.id || null);
-    setIconPreviewUrl(cat.icon?.url || null);
-    setBannerImageId(cat.banner?.id || null);
-    setBannerPreviewUrl(cat.banner?.url || null);
+    setIcon(toMediaValue(cat.icon));
+    setBanner(toMediaValue(cat.banner));
   };
 
   // Open Move Modal
@@ -147,38 +142,6 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
     setMoveParentId(cat.parent_id || 0);
     setMovePosition(0);
     setIsMoveModalOpen(true);
-  };
-
-  // Handle Icon Upload
-  const handleUploadMedia = async (
-    file: File,
-    type: "icon" | "banner"
-  ) => {
-    if (type === "icon") setIsUploadingIcon(true);
-    else setIsUploadingBanner(true);
-
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-
-      const res = await uploadAdminMediaAction(formData);
-      if (res.success) {
-        if (type === "icon") {
-          setIconImageId(res.data.id);
-          setIconPreviewUrl(res.data.url);
-        } else {
-          setBannerImageId(res.data.id);
-          setBannerPreviewUrl(res.data.url);
-        }
-      } else {
-        setError(res.error?.message || `Failed to upload ${type} image.`);
-      }
-    } catch {
-      setError(`Failed to upload ${type} image.`);
-    } finally {
-      if (type === "icon") setIsUploadingIcon(false);
-      else setIsUploadingBanner(false);
-    }
   };
 
   // Submit Create
@@ -200,8 +163,8 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
         seo_title: seoTitle.trim(),
         seo_description: seoDescription.trim(),
         seo_keywords: seoKeywords.trim(),
-        icon_image_id: iconImageId,
-        banner_image_id: bannerImageId,
+        icon_image_id: icon?.id ?? null,
+        banner_image_id: banner?.id ?? null,
       });
 
       if (res.success) {
@@ -236,8 +199,8 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
         seo_title: seoTitle.trim(),
         seo_description: seoDescription.trim(),
         seo_keywords: seoKeywords.trim(),
-        icon_image_id: iconImageId,
-        banner_image_id: bannerImageId,
+        icon_image_id: icon?.id ?? null,
+        banner_image_id: banner?.id ?? null,
       });
 
       if (res.success) {
@@ -660,83 +623,17 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
                 />
               </div>
 
-              {/* Media Uploads */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
-                {/* Icon Image */}
+              {/* Images */}
+              <div className="grid grid-cols-1 sm:grid-cols-[140px_minmax(0,1fr)] gap-4 pt-2 border-t border-slate-100">
                 <div className="space-y-2">
-                  <label className="block text-xs font-bold text-slate-700">Category Icon</label>
-                  <div className="flex items-center gap-3">
-                    {iconPreviewUrl ? (
-                      <img
-                        src={iconPreviewUrl}
-                        alt="Icon Preview"
-                        className="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-slate-50"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
-                        <ImageIcon className="w-5 h-5" />
-                      </div>
-                    )}
-                    <div className="flex-1">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-all cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{isUploadingIcon ? "Uploading..." : "Upload Icon"}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) handleUploadMedia(file, "icon");
-                          }}
-                        />
-                      </label>
-                      {iconImageId && (
-                        <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
-                          Media ID: #{iconImageId}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <span className="block text-xs font-bold text-slate-700">Category Icon</span>
+                  <ImageUpload value={icon} onChange={setIcon} label="Upload icon" />
                 </div>
-
-                {/* Banner Image */}
                 <div className="space-y-2">
-                  <label className="block text-xs font-bold text-slate-700">Category Banner</label>
-                  <div className="flex items-center gap-3">
-                    {bannerPreviewUrl ? (
-                      <img
-                        src={bannerPreviewUrl}
-                        alt="Banner Preview"
-                        className="w-16 h-12 rounded-xl object-cover border border-slate-200 bg-slate-50"
-                      />
-                    ) : (
-                      <div className="w-16 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
-                        <ImageIcon className="w-5 h-5" />
-                      </div>
-                    )}
-                    <div className="flex-1">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-all cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{isUploadingBanner ? "Uploading..." : "Upload Banner"}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) handleUploadMedia(file, "banner");
-                          }}
-                        />
-                      </label>
-                      {bannerImageId && (
-                        <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
-                          Media ID: #{bannerImageId}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <span className="block text-xs font-bold text-slate-700">Category Banner</span>
+                  <ImageUpload value={banner} onChange={setBanner} label="Upload banner" aspect="aspect-[16/7]" />
                 </div>
+                <p className="sm:col-span-2 text-[11px] text-slate-400">JPG, PNG or WebP, up to 5 MB each.</p>
               </div>
 
               {/* SEO Meta Fields */}
@@ -782,6 +679,13 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
                   Publish Category immediately (Active on storefront)
                 </label>
               </div>
+
+              {error && (
+                <div role="alert" className="flex items-start gap-2 rounded-xl bg-rose-50 ring-1 ring-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                  <AlertCircle className="w-4 h-4 mt-px shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
 
               {/* Footer Actions */}
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
@@ -890,81 +794,17 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
                 />
               </div>
 
-              {/* Media Uploads */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+              {/* Images */}
+              <div className="grid grid-cols-1 sm:grid-cols-[140px_minmax(0,1fr)] gap-4 pt-2 border-t border-slate-100">
                 <div className="space-y-2">
-                  <label className="block text-xs font-bold text-slate-700">Category Icon</label>
-                  <div className="flex items-center gap-3">
-                    {iconPreviewUrl ? (
-                      <img
-                        src={iconPreviewUrl}
-                        alt="Icon Preview"
-                        className="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-slate-50"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
-                        <ImageIcon className="w-5 h-5" />
-                      </div>
-                    )}
-                    <div className="flex-1">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-all cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{isUploadingIcon ? "Uploading..." : "Change Icon"}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) handleUploadMedia(file, "icon");
-                          }}
-                        />
-                      </label>
-                      {iconImageId && (
-                        <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
-                          Media ID: #{iconImageId}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <span className="block text-xs font-bold text-slate-700">Category Icon</span>
+                  <ImageUpload value={icon} onChange={setIcon} label="Upload icon" />
                 </div>
-
                 <div className="space-y-2">
-                  <label className="block text-xs font-bold text-slate-700">Category Banner</label>
-                  <div className="flex items-center gap-3">
-                    {bannerPreviewUrl ? (
-                      <img
-                        src={bannerPreviewUrl}
-                        alt="Banner Preview"
-                        className="w-16 h-12 rounded-xl object-cover border border-slate-200 bg-slate-50"
-                      />
-                    ) : (
-                      <div className="w-16 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
-                        <ImageIcon className="w-5 h-5" />
-                      </div>
-                    )}
-                    <div className="flex-1">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-all cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{isUploadingBanner ? "Uploading..." : "Change Banner"}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) handleUploadMedia(file, "banner");
-                          }}
-                        />
-                      </label>
-                      {bannerImageId && (
-                        <span className="block text-[10px] text-slate-400 font-mono mt-0.5">
-                          Media ID: #{bannerImageId}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <span className="block text-xs font-bold text-slate-700">Category Banner</span>
+                  <ImageUpload value={banner} onChange={setBanner} label="Upload banner" aspect="aspect-[16/7]" />
                 </div>
+                <p className="sm:col-span-2 text-[11px] text-slate-400">JPG, PNG or WebP, up to 5 MB each.</p>
               </div>
 
               {/* SEO Meta Fields */}
@@ -1010,6 +850,13 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
                   Category is Active (Visible on storefront)
                 </label>
               </div>
+
+              {error && (
+                <div role="alert" className="flex items-start gap-2 rounded-xl bg-rose-50 ring-1 ring-rose-200 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                  <AlertCircle className="w-4 h-4 mt-px shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
 
               {/* Footer Actions */}
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
