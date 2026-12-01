@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import confetti from "canvas-confetti";
 import { useAuth } from "@/context/AuthContext";
-import { formatPoisha, takaToPoisha, poishaToTaka } from "@/lib/utils/money";
+import { formatPoisha, takaToPoisha, poishaToTaka, formatTakaAmount } from "@/lib/utils/money";
 import { ImageLike, imageSrc } from "@/lib/utils/image";
 import {
   buyNowQuoteAction,
@@ -716,7 +716,7 @@ export function BuyNowModal({
                           <span>{v.label || v.value || `Variant #${v.id}`}</span>
                           {v.price && (
                             <span className={`text-[10px] ${isSelected ? "text-brand-100" : "text-slate-500"}`}>
-                              ৳{poishaToTaka(v.price).toFixed(0)}
+                              {formatTakaAmount(poishaToTaka(v.price))}
                             </span>
                           )}
                         </button>

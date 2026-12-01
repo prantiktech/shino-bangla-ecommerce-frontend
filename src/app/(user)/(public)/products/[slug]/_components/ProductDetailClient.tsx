@@ -32,7 +32,7 @@ import { OptionPickers } from "@/components/products/OptionPickers";
 import { ReviewFormDialog } from "@/components/reviews/ReviewFormDialog";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
-import { poishaToTaka, formatVatRate } from "@/lib/utils/money";
+import { poishaToTaka, formatVatRate, formatTakaAmount } from "@/lib/utils/money";
 import { imageAlt, imageSrc } from "@/lib/utils/image";
 import { mapApiProductToProduct } from "@/lib/utils/product-mapper";
 import { Product } from "@/types";
@@ -398,18 +398,18 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
               <div className="bg-brand-50 border border-brand-100/90 rounded-2xl p-4 sm:p-5 flex flex-wrap items-baseline gap-3">
                 <div className="flex items-baseline gap-2">
                   <span className="text-2xl sm:text-3xl font-black text-primary">
-                    ৳ {currentPriceTaka.toFixed(2)}
+                    {formatTakaAmount(currentPriceTaka)}
                   </span>
                   {originalPriceTaka && originalPriceTaka > currentPriceTaka && (
                     <span className="text-sm sm:text-base text-gray-400 line-through font-semibold">
-                      ৳ {originalPriceTaka.toFixed(2)}
+                      {formatTakaAmount(originalPriceTaka)}
                     </span>
                   )}
                 </div>
 
                 {savingsTaka && (
                   <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 text-xs font-bold rounded-full">
-                    Save ৳{savingsTaka.toFixed(2)}
+                    Save {formatTakaAmount(savingsTaka)}
                   </span>
                 )}
 
@@ -460,7 +460,7 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
                         >
                           {variant.label || variant.value}
                           <span className="ml-1.5 opacity-90 text-[11px]">
-                            - ৳{poishaToTaka(variant.price).toFixed(0)}
+                            - {formatTakaAmount(poishaToTaka(variant.price))}
                           </span>
                         </button>
                       );

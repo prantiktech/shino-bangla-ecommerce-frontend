@@ -1,6 +1,6 @@
 import { Product } from "@/types";
 import { ApiProduct } from "@/app/(user)/actions/products";
-import { poishaToTaka } from "@/lib/utils/money";
+import { poishaToTaka, formatTakaAmount } from "@/lib/utils/money";
 import { imageAlt, imageSrc } from "@/lib/utils/image";
 
 export function mapApiProductToProduct(apiProd: ApiProduct): Product {
@@ -11,7 +11,7 @@ export function mapApiProductToProduct(apiProd: ApiProduct): Product {
   if (apiProd.price?.discount_percent) {
     discountBadge = `${apiProd.price.discount_percent}% OFF`;
   } else if (compareTaka && compareTaka > minTaka) {
-    discountBadge = `৳${Math.round(compareTaka - minTaka)} OFF`;
+    discountBadge = `${formatTakaAmount(Math.round(compareTaka - minTaka))} OFF`;
   }
 
   // Use the default variant's ID (or first variant) for API cart sync
