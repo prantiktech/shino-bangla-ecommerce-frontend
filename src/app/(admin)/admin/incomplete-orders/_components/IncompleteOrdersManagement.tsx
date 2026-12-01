@@ -1,35 +1,40 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
   Clock,
   ExternalLink,
   Eye,
-  Mail,
-  MapPin,
   Package,
-  Phone,
+  PhoneCall,
+  ShoppingBag,
   ShoppingCart,
   User,
   X,
-  XCircle,
 } from "lucide-react";
 import {
+  completeAdminIncompleteOrderAction,
   getAdminIncompleteOrdersAction,
   updateAdminIncompleteOrderAction,
 } from "@/app/(admin)/actions/incomplete-orders";
 import type { Paginated } from "@/app/(admin)/actions/_request";
-import type { IncompleteOrder, IncompleteOrderStatus } from "@/types/admin-orders";
+import type {
+  IncompleteOrder,
+  IncompleteOrderStatus,
+  IncompleteOrderUpdate,
+} from "@/types/admin-orders";
 import {
   AutoPollToggle,
   Badge,
   Button,
+  ConfirmDialog,
   EmptyState,
   Field,
   IconButton,
   InlineError,
+  Input,
   LoadingRows,
   Modal,
   NoticeBanner,
@@ -53,47 +58,50 @@ import { formatDateTime, formatTaka } from "@/app/(admin)/components/format";
 import { INCOMPLETE_ORDER_STATUS_META, metaFor, timeAgo } from "@/app/(admin)/components/order-meta";
 import { useCan } from "@/app/(admin)/components/permissions";
 
+export interface DistrictOption {
+  id: number;
+  name: string;
+}
+
 interface Filters {
   status: IncompleteOrderStatus | "";
   source: "" | "cart" | "buy_now";
-  has_phone: "" | "1" | "0";
+  logged_in: "" | "1" | "0";
   q: string;
 }
 
-const INITIAL_FILTERS: Filters = {
-  status: "incomplete",
-  source: "",
-  has_phone: "",
-  q: "",
-};
+/** One line of the address, for the list and read-only views. */
+function addressLine(item: IncompleteOrder): string {
+  const a = item.address;
+  return [a?.line1, a?.line2, a?.area, a?.district, a?.postcode].filter(Boolean).join(", ");
+}
 
 export function IncompleteOrdersManagement({
   initial,
   initialError,
+  initialStatus,
+  districts,
 }: {
   initial: Paginated<IncompleteOrder>;
   initialError: string | null;
+  initialStatus: IncompleteOrderStatus | "";
+  districts: DistrictOption[];
 }) {
   const can = useCan();
   const [list, setList] = useState(initial);
-  const [filters, setFilters] = useState<Filters>(INITIAL_FILTERS);
+  const [filters, setFilters] = useState<Filters>({ status: initialStatus, source: "", logged_in: "", q: "" });
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<IncompleteOrder | null>(null);
   const { notice, success, error, clear } = useNotice();
 
-  const load = async (
-    next: Filters,
-    nextPage: number,
-    nextPerPage = perPage,
-    silent = false
-  ) => {
+  const load = async (next: Filters, nextPage: number, nextPerPage = perPage, silent = false) => {
     if (!silent) setLoading(true);
     const res = await getAdminIncompleteOrdersAction({
       status: next.status || undefined,
       source: next.source || undefined,
-      has_phone: next.has_phone || undefined,
+      logged_in: next.logged_in || undefined,
       q: next.q || undefined,
       page: nextPage,
       per_page: nextPerPage,
@@ -115,9 +123,9 @@ export function IncompleteOrdersManagement({
     setFilters(next);
     setPage(1);
     syncUrlParams({
-      status: next.status || null,
+      status: next.status || "all",
       source: next.source || null,
-      has_phone: next.has_phone || null,
+      logged_in: next.logged_in || null,
       q: next.q || null,
       page: null,
     });
@@ -131,13 +139,13 @@ export function IncompleteOrdersManagement({
     void load(next, 1, perPage);
   });
 
-  const handleUpdated = (updated: IncompleteOrder) => {
+  const handleUpdated = (updated: IncompleteOrder, message: string) => {
     setSelected(updated);
     setList((prev) => ({
       ...prev,
       data: prev.data.map((row) => (row.id === updated.id ? updated : row)),
     }));
-    success("Incomplete order updated.");
+    success(message);
   };
 
   return (
@@ -145,7 +153,7 @@ export function IncompleteOrdersManagement({
       <PageHeader
         icon={ShoppingCart}
         title="Incomplete Orders"
-        description="Abandoned carts and Buy Now checkouts captured as shoppers enter their details."
+        description="Abandoned carts and Buy Now checkouts captured as shoppers enter their details. Call the customer, correct their details, then complete the order."
         actions={<AutoPollToggle controller={autoPoll} loading={loading} label="Live 1m" />}
       />
 
@@ -156,15 +164,13 @@ export function IncompleteOrdersManagement({
 
       <Tabs
         tabs={[
-          { value: "incomplete", label: "Incomplete" },
-          { value: "recovered", label: "Recovered" },
-          { value: "dismissed", label: "Dismissed" },
+          { value: "open", label: "Open" },
+          { value: "contacted", label: "Contacted" },
+          { value: "converted", label: "Order created" },
           { value: "all", label: "All" },
         ]}
         value={filters.status || "all"}
-        onChange={(v) =>
-          update({ status: v === "all" ? "" : (v as IncompleteOrderStatus) })
-        }
+        onChange={(v) => update({ status: v === "all" ? "" : (v as IncompleteOrderStatus) })}
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -178,9 +184,7 @@ export function IncompleteOrdersManagement({
         />
         <Select
           value={filters.source}
-          onChange={(e) =>
-            update({ source: e.target.value as Filters["source"] })
-          }
+          onChange={(e) => update({ source: e.target.value as Filters["source"] })}
           aria-label="Source"
         >
           <option value="">All sources (Cart & Buy Now)</option>
@@ -188,26 +192,17 @@ export function IncompleteOrdersManagement({
           <option value="buy_now">Buy now</option>
         </Select>
         <Select
-          value={filters.has_phone}
-          onChange={(e) =>
-            update({ has_phone: e.target.value as Filters["has_phone"] })
-          }
-          aria-label="Phone filter"
+          value={filters.logged_in}
+          onChange={(e) => update({ logged_in: e.target.value as Filters["logged_in"] })}
+          aria-label="Signed in filter"
         >
-          <option value="">With or without phone</option>
-          <option value="1">Has phone number (callable)</option>
-          <option value="0">Missing phone number</option>
+          <option value="">Signed in or visitor</option>
+          <option value="1">Signed-in customers</option>
+          <option value="0">Visitors (no account)</option>
         </Select>
-        {(filters.q || filters.source || filters.has_phone) && (
+        {(filters.q || filters.source || filters.logged_in) && (
           <div className="flex items-center">
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={X}
-              onClick={() =>
-                update({ q: "", source: "", has_phone: "" })
-              }
-            >
+            <Button variant="ghost" size="sm" icon={X} onClick={() => update({ q: "", source: "", logged_in: "" })}>
               Clear filters
             </Button>
           </div>
@@ -241,40 +236,23 @@ export function IncompleteOrdersManagement({
             </tr>
           ) : (
             list.data.map((row, idx) => {
-              const rowNum =
-                ((list.meta?.current_page || page) - 1) *
-                  (list.meta?.per_page || 20) +
-                idx +
-                1;
+              const rowNum = ((list.meta?.current_page || page) - 1) * (list.meta?.per_page || 20) + idx + 1;
               const st = metaFor(INCOMPLETE_ORDER_STATUS_META, row.status);
               const firstItem = row.items?.[0];
+              const address = addressLine(row);
               return (
-                <tr
-                  key={row.id}
-                  className="hover:bg-slate-50/60 cursor-pointer"
-                  onClick={() => setSelected(row)}
-                >
-                  <td className={`${td} text-xs font-mono text-slate-400 tabular-nums`}>
-                    {rowNum}
-                  </td>
+                <tr key={row.id} className="hover:bg-slate-50/60 cursor-pointer" onClick={() => setSelected(row)}>
+                  <td className={`${td} text-xs font-mono text-slate-400 tabular-nums`}>{rowNum}</td>
                   <td className={td}>
                     <div className="font-medium text-slate-900">
-                      {row.contact?.name || (
-                        <span className="text-slate-400 italic">Anonymous shopper</span>
-                      )}
+                      {row.contact?.name || <span className="text-slate-400 italic">Anonymous shopper</span>}
                     </div>
                     {row.contact?.phone ? (
-                      <div className="text-xs font-mono text-slate-600">
-                        {row.contact.phone}
-                      </div>
+                      <div className="text-xs font-mono text-slate-600">{row.contact.phone}</div>
                     ) : (
                       <div className="text-xs text-slate-400">No phone yet</div>
                     )}
-                    {row.contact?.address && (
-                      <div className="text-[11px] text-slate-500 truncate max-w-[220px]">
-                        {row.contact.address}
-                      </div>
-                    )}
+                    {address && <div className="text-[11px] text-slate-500 truncate max-w-[220px]">{address}</div>}
                   </td>
                   <td className={td}>
                     <Badge tone={row.source === "buy_now" ? "orange" : "blue"}>
@@ -297,46 +275,38 @@ export function IncompleteOrdersManagement({
                       )}
                       <div className="min-w-0">
                         <div className="text-xs font-medium text-slate-900 truncate">
-                          {firstItem ? firstItem.name : `${row.item_count} items`}
+                          {firstItem ? firstItem.product_name : "No items"}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {row.item_count} item{row.item_count === 1 ? "" : "s"}
-                          {row.items?.length > 1
-                            ? ` (+${row.items.length - 1} more)`
-                            : ""}
+                          {row.items_count} unit{row.items_count === 1 ? "" : "s"}
+                          {row.items?.length > 1 ? ` (+${row.items.length - 1} more)` : ""}
                         </div>
                       </div>
                     </div>
                   </td>
-                  <td className={`${td} tabular-nums font-semibold text-slate-900`}>
-                    {formatTaka(row.subtotal)}
-                  </td>
+                  <td className={`${td} tabular-nums font-semibold text-slate-900`}>{formatTaka(row.subtotal)}</td>
                   <td className={td}>
                     <Badge tone={st.tone}>{st.label}</Badge>
-                    {row.recovered_order && (
+                    {row.order && (
                       <Link
-                        href={`/admin/orders?open=${row.recovered_order.id}`}
+                        href={`/admin/orders?order=${row.order.id}`}
                         onClick={(e) => e.stopPropagation()}
                         className="block text-[11px] font-mono font-semibold text-primary hover:underline mt-0.5"
                       >
-                        {row.recovered_order.number}
+                        {row.order.number}
                       </Link>
                     )}
                   </td>
                   <td className={`${td} max-w-[200px]`}>
-                    {row.staff_note ? (
-                      <span className="text-xs text-slate-700 line-clamp-2">
-                        {row.staff_note}
-                      </span>
+                    {row.admin_note ? (
+                      <span className="text-xs text-slate-700 line-clamp-2">{row.admin_note}</span>
                     ) : (
                       <span className="text-xs text-slate-400">—</span>
                     )}
                   </td>
                   <td className={`${td} text-xs text-slate-500 whitespace-nowrap`}>
                     <div>{timeAgo(row.last_activity_at)}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {formatDateTime(row.last_activity_at)}
-                    </div>
+                    <div className="text-[11px] text-slate-400">{formatDateTime(row.last_activity_at)}</div>
                   </td>
                   <td className={`${td} text-right`}>
                     <IconButton
@@ -372,7 +342,9 @@ export function IncompleteOrdersManagement({
 
       {selected && (
         <IncompleteOrderModal
+          key={selected.id}
           item={selected}
+          districts={districts}
           canUpdate={can("incomplete-orders.update")}
           onClose={() => setSelected(null)}
           onSaved={handleUpdated}
@@ -382,54 +354,171 @@ export function IncompleteOrdersManagement({
   );
 }
 
+interface DetailsForm {
+  name: string;
+  phone: string;
+  email: string;
+  line1: string;
+  line2: string;
+  area: string;
+  district_id: string;
+  postcode: string;
+  note: string;
+}
+
+function formFrom(item: IncompleteOrder): DetailsForm {
+  return {
+    name: item.contact?.name ?? "",
+    phone: item.contact?.phone ?? "",
+    email: item.contact?.email ?? "",
+    line1: item.address?.line1 ?? "",
+    line2: item.address?.line2 ?? "",
+    area: item.address?.area ?? "",
+    district_id: item.address?.district_id ? String(item.address.district_id) : "",
+    postcode: item.address?.postcode ?? "",
+    note: item.note ?? "",
+  };
+}
+
+/** Empty text means "clear it". */
+const orNull = (v: string) => (v.trim() === "" ? null : v.trim());
+
+/** The details staff changed, as the PATCH expects them; empty when nothing changed. */
+function changedDetails(form: DetailsForm, original: DetailsForm): IncompleteOrderUpdate {
+  const out: IncompleteOrderUpdate = {};
+  if (form.name !== original.name) out.name = orNull(form.name);
+  if (form.phone !== original.phone) out.phone = orNull(form.phone);
+  if (form.email !== original.email) out.email = orNull(form.email);
+  if (form.note !== original.note) out.note = orNull(form.note);
+
+  const address: NonNullable<IncompleteOrderUpdate["address"]> = {};
+  if (form.line1 !== original.line1) address.line1 = orNull(form.line1);
+  if (form.line2 !== original.line2) address.line2 = orNull(form.line2);
+  if (form.area !== original.area) address.area = orNull(form.area);
+  if (form.postcode !== original.postcode) address.postcode = orNull(form.postcode);
+  if (form.district_id !== original.district_id) address.district_id = form.district_id ? Number(form.district_id) : null;
+  if (Object.keys(address).length > 0) out.address = address;
+
+  return out;
+}
+
 function IncompleteOrderModal({
   item,
+  districts,
   canUpdate,
   onClose,
   onSaved,
 }: {
   item: IncompleteOrder;
+  districts: DistrictOption[];
   canUpdate: boolean;
   onClose: () => void;
-  onSaved: (updated: IncompleteOrder) => void;
+  onSaved: (updated: IncompleteOrder, message: string) => void;
 }) {
-  const [status, setStatus] = useState<IncompleteOrderStatus>(item.status);
-  const [staffNote, setStaffNote] = useState(item.staff_note ?? "");
-  const [saving, setSaving] = useState(false);
+  const converted = item.status === "converted";
+  const editable = canUpdate && !converted;
+  const [original, setOriginal] = useState<DetailsForm>(() => formFrom(item));
+  const [form, setForm] = useState<DetailsForm>(() => formFrom(item));
+  const [adminNote, setAdminNote] = useState(item.admin_note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
 
   const stMeta = metaFor(INCOMPLETE_ORDER_STATUS_META, item.status);
 
-  const save = async (nextStatus?: IncompleteOrderStatus) => {
-    setSaving(true);
+  // Once the order is created, bring the status bar (with the order link) back into view.
+  const statusBarRef = useRef<HTMLDivElement>(null);
+  const orderId = item.order?.id ?? null;
+  const orderIdOnOpen = useRef(orderId);
+  useEffect(() => {
+    if (orderId !== null && orderId !== orderIdOnOpen.current) {
+      statusBarRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [orderId]);
+
+  const set = (key: keyof DetailsForm) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+  const fieldError = (...keys: string[]) => keys.map((k) => fieldErrors[k]?.[0]).find(Boolean);
+
+  const noteChanged = (adminNote.trim() || null) !== (item.admin_note ?? null);
+  const detailChanges = editable ? changedDetails(form, original) : {};
+  const dirty = noteChanged || Object.keys(detailChanges).length > 0;
+
+  /** Saves whatever changed (plus an optional status). Returns the saved record, or null on failure. */
+  const save = async (status?: "open" | "contacted"): Promise<IncompleteOrder | null> => {
+    const payload: IncompleteOrderUpdate = { ...detailChanges };
+    if (noteChanged) payload.admin_note = adminNote.trim() || null;
+    if (status) payload.status = status;
+    if (Object.keys(payload).length === 0) return item;
+
     setErr(null);
-    const res = await updateAdminIncompleteOrderAction(item.id, {
-      status: nextStatus ?? status,
-      staff_note: staffNote.trim() || null,
-    });
-    setSaving(false);
+    setFieldErrors({});
+    const res = await updateAdminIncompleteOrderAction(item.id, payload);
     if (!res.success) {
       setErr(res.error.message);
+      setFieldErrors(res.error.fields ?? {});
+      return null;
+    }
+    const fresh = formFrom(res.data);
+    setOriginal(fresh);
+    setForm(fresh);
+    setAdminNote(res.data.admin_note ?? "");
+    return res.data;
+  };
+
+  const saveOnly = async (status?: "open" | "contacted") => {
+    setBusy(true);
+    const saved = await save(status);
+    setBusy(false);
+    if (saved) {
+      onSaved(
+        saved,
+        status === "contacted" ? "Marked as contacted." : status === "open" ? "Moved back to open." : "Changes saved."
+      );
+    }
+  };
+
+  const complete = async () => {
+    setBusy(true);
+    // Edits go first, so the order is placed with what staff just typed.
+    const saved = await save();
+    if (!saved) {
+      setBusy(false);
+      setConfirming(false);
       return;
     }
-    onSaved(res.data);
+    const res = await completeAdminIncompleteOrderAction(item.id);
+    setBusy(false);
+    setConfirming(false);
+    if (!res.success) {
+      setErr(res.error.message);
+      setFieldErrors(res.error.fields ?? {});
+      return;
+    }
+    onSaved(res.data, `Order ${res.data.order?.number ?? ""} created. It is now in the Orders list as Pending.`);
   };
 
   return (
     <Modal
       open
-      onClose={() => !saving && onClose()}
+      onClose={() => !busy && onClose()}
       size="lg"
       title={`Incomplete Order #${item.id}`}
       description={`Last active ${formatDateTime(item.last_activity_at)} · Created ${formatDateTime(item.created_at)}`}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
             Close
           </Button>
           {canUpdate && (
-            <Button loading={saving} onClick={() => save()}>
-              Save follow-up
+            <Button variant="secondary" loading={busy && !confirming} disabled={!dirty || busy} onClick={() => saveOnly()}>
+              Save changes
+            </Button>
+          )}
+          {editable && (
+            <Button icon={ShoppingBag} disabled={busy} onClick={() => setConfirming(true)}>
+              Complete order
             </Button>
           )}
         </>
@@ -438,122 +527,104 @@ function IncompleteOrderModal({
       <div className="space-y-5">
         <InlineError message={err} />
 
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 ring-1 ring-slate-200 px-4 py-3">
+        <div
+          ref={statusBarRef}
+          className="scroll-mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 ring-1 ring-slate-200 px-4 py-3"
+        >
           <div className="flex items-center gap-2 flex-wrap">
             <Badge tone={stMeta.tone}>{stMeta.label}</Badge>
             <Badge tone={item.source === "buy_now" ? "orange" : "blue"}>
               {item.source === "buy_now" ? "Buy Now checkout" : "Cart checkout"}
             </Badge>
-            {item.recovered_order && (
+            <Badge tone="slate">{item.is_logged_in ? "Signed-in customer" : "Visitor"}</Badge>
+            {item.order && (
               <Link
-                href={`/admin/orders?open=${item.recovered_order.id}`}
+                href={`/admin/orders?order=${item.order.id}`}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
               >
-                <span>Order {item.recovered_order.number}</span>
+                <span>Order {item.order.number}</span>
                 <ExternalLink className="w-3.5 h-3.5" />
               </Link>
             )}
           </div>
-          {canUpdate && (
+          {editable && (
             <div className="flex items-center gap-2">
-              {item.status !== "recovered" && (
-                <Button
-                  size="sm"
-                  variant="success"
-                  icon={CheckCircle2}
-                  disabled={saving}
-                  onClick={() => {
-                    setStatus("recovered");
-                    save("recovered");
-                  }}
-                >
-                  Mark recovered
+              {item.status === "open" ? (
+                <Button size="sm" variant="secondary" icon={PhoneCall} disabled={busy} onClick={() => saveOnly("contacted")}>
+                  Mark contacted
                 </Button>
-              )}
-              {item.status !== "dismissed" && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={XCircle}
-                  disabled={saving}
-                  onClick={() => {
-                    setStatus("dismissed");
-                    save("dismissed");
-                  }}
-                >
-                  Dismiss
-                </Button>
-              )}
-              {item.status !== "incomplete" && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={Clock}
-                  disabled={saving}
-                  onClick={() => {
-                    setStatus("incomplete");
-                    save("incomplete");
-                  }}
-                >
-                  Reopen
+              ) : (
+                <Button size="sm" variant="secondary" icon={Clock} disabled={busy} onClick={() => saveOnly("open")}>
+                  Back to open
                 </Button>
               )}
             </div>
           )}
         </div>
 
-        {/* Contact details */}
-        <section className="rounded-xl ring-1 ring-slate-200 p-4 space-y-2 text-sm">
+        {item.contacted_by && (
+          <p className="text-xs text-slate-500 -mt-2">
+            {converted ? "Handled" : "Called"} by <strong className="text-slate-700">{item.contacted_by.name}</strong>
+            {item.contacted_at ? ` · ${formatDateTime(item.contacted_at)}` : ""}
+          </p>
+        )}
+
+        {/* Customer details */}
+        <section className="rounded-xl ring-1 ring-slate-200 p-4 space-y-3 text-sm">
           <h3 className="font-semibold text-slate-900 flex items-center gap-1.5">
-            <User className="w-4 h-4 text-slate-400" /> Shopper Contact
+            <User className="w-4 h-4 text-slate-400" /> Customer details
+            {editable && <span className="text-xs font-normal text-slate-500">· correct them after the call</span>}
           </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <div>
-              <div className="text-xs text-slate-400">Name</div>
-              <div className="font-medium text-slate-900">
-                {item.contact?.name || "—"}
-              </div>
+          {editable ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Name" required>
+                <Input value={form.name} onChange={set("name")} maxLength={255} />
+                <FieldError message={fieldError("name")} />
+              </Field>
+              <Field label="Phone" required>
+                <Input value={form.phone} onChange={set("phone")} inputMode="tel" placeholder="01XXXXXXXXX" />
+                <FieldError message={fieldError("phone")} />
+              </Field>
+              <Field label="Email">
+                <Input value={form.email} onChange={set("email")} type="email" maxLength={255} />
+                <FieldError message={fieldError("email")} />
+              </Field>
+              <Field label="District" required hint="Sets the delivery charge.">
+                <Select value={form.district_id} onChange={set("district_id")}>
+                  <option value="">Choose a district</option>
+                  {districts.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </Select>
+                <FieldError message={fieldError("address.district_id")} />
+              </Field>
+              <Field label="Address" required className="sm:col-span-2">
+                <Input value={form.line1} onChange={set("line1")} maxLength={255} placeholder="House, road" />
+                <FieldError message={fieldError("address.line1")} />
+              </Field>
+              <Field label="Address line 2">
+                <Input value={form.line2} onChange={set("line2")} maxLength={255} />
+              </Field>
+              <Field label="Area">
+                <Input value={form.area} onChange={set("area")} maxLength={255} />
+              </Field>
+              <Field label="Postcode">
+                <Input value={form.postcode} onChange={set("postcode")} maxLength={16} />
+              </Field>
+              <Field label="Customer note" className="sm:col-span-2">
+                <Textarea rows={2} maxLength={1000} value={form.note} onChange={set("note")} />
+                <FieldError message={fieldError("note")} />
+              </Field>
             </div>
-            <div>
-              <div className="text-xs text-slate-400">Phone</div>
-              {item.contact?.phone ? (
-                <a
-                  href={`tel:${item.contact.phone}`}
-                  className="inline-flex items-center gap-1.5 font-mono font-semibold text-primary hover:underline"
-                >
-                  <Phone className="w-3.5 h-3.5" />
-                  {item.contact.phone}
-                </a>
-              ) : (
-                <div className="text-slate-400">—</div>
-              )}
-            </div>
-            <div>
-              <div className="text-xs text-slate-400">Email</div>
-              {item.contact?.email ? (
-                <a
-                  href={`mailto:${item.contact.email}`}
-                  className="inline-flex items-center gap-1.5 text-slate-700 hover:text-primary"
-                >
-                  <Mail className="w-3.5 h-3.5 text-slate-400" />
-                  {item.contact.email}
-                </a>
-              ) : (
-                <div className="text-slate-400">—</div>
-              )}
-            </div>
-            <div>
-              <div className="text-xs text-slate-400">Address</div>
-              <div className="text-slate-700 flex items-start gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
-                <span>{item.contact?.address || "—"}</span>
-              </div>
-            </div>
-          </div>
-          {item.note && (
-            <div className="pt-2 border-t border-slate-100 text-xs text-slate-600">
-              <span className="font-semibold text-slate-800">Shopper note: </span>
-              {item.note}
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <ReadOnly label="Name" value={item.contact?.name} />
+              <ReadOnly label="Phone" value={item.contact?.phone} mono />
+              <ReadOnly label="Email" value={item.contact?.email} />
+              <ReadOnly label="Address" value={addressLine(item)} />
+              {item.note && <ReadOnly label="Customer note" value={item.note} className="sm:col-span-2" />}
             </div>
           )}
         </section>
@@ -564,9 +635,7 @@ function IncompleteOrderModal({
             <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
               <Package className="w-4 h-4 text-slate-400" /> Items ({item.items?.length || 0})
             </h3>
-            <span className="text-sm font-bold text-slate-900 tabular-nums">
-              Subtotal: {formatTaka(item.subtotal)}
-            </span>
+            <span className="text-sm font-bold text-slate-900 tabular-nums">Subtotal: {formatTaka(item.subtotal)}</span>
           </div>
           <div className="rounded-xl ring-1 ring-slate-200 overflow-x-auto">
             <table className="w-full min-w-[500px] text-sm">
@@ -583,9 +652,7 @@ function IncompleteOrderModal({
               <tbody className="divide-y divide-slate-100">
                 {(item.items || []).map((it, idx) => (
                   <tr key={`${it.variant_id}-${idx}`}>
-                    <td className="px-3 py-2.5 text-xs font-mono text-slate-400 tabular-nums">
-                      {idx + 1}
-                    </td>
+                    <td className="px-3 py-2.5 text-xs font-mono text-slate-400 tabular-nums">{idx + 1}</td>
                     <td className="px-3 py-2.5">
                       <div className="flex items-center gap-2.5">
                         {it.image_url ? (
@@ -597,73 +664,95 @@ function IncompleteOrderModal({
                           />
                         ) : null}
                         <div>
-                          <div className="font-medium text-slate-900">{it.name}</div>
-                          {it.label && (
-                            <div className="text-xs text-slate-500">{it.label}</div>
-                          )}
+                          <div className="font-medium text-slate-900">{it.product_name}</div>
+                          {it.variant_label && <div className="text-xs text-slate-500">{it.variant_label}</div>}
                         </div>
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 font-mono text-xs text-slate-600">
-                      {it.sku || "—"}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">
-                      {it.quantity}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">
-                      {formatTaka(it.unit_price)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
-                      {formatTaka(it.line_total)}
-                    </td>
+                    <td className="px-3 py-2.5 font-mono text-xs text-slate-600">{it.sku || "—"}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{it.quantity}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{formatTaka(it.unit_price)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums font-semibold">{formatTaka(it.line_total)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {!converted && (
+            <p className="text-xs text-slate-500">
+              Prices as the customer saw them. The order uses today&apos;s prices and adds the delivery charge.
+            </p>
+          )}
         </section>
 
-        {/* Staff Follow-up Note & Status */}
+        {/* Staff note */}
         {canUpdate ? (
           <section className="space-y-3 pt-2 border-t border-slate-100">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Status">
-                <Select
-                  value={status}
-                  onChange={(e) =>
-                    setStatus(e.target.value as IncompleteOrderStatus)
-                  }
-                >
-                  <option value="incomplete">Incomplete (Needs follow-up)</option>
-                  <option value="recovered">Recovered</option>
-                  <option value="dismissed">Dismissed</option>
-                </Select>
-              </Field>
-            </div>
-            <Field
-              label="Staff Follow-up Note"
-              hint="Record call outcomes or follow-up details (up to 1,000 characters)."
-            >
+            <Field label="Staff note" hint="Internal only: what the customer said on the call (up to 2,000 characters).">
               <Textarea
                 rows={3}
-                maxLength={1000}
-                value={staffNote}
-                onChange={(e) => setStaffNote(e.target.value)}
-                placeholder="e.g. Called customer, confirmed delivery address, will place order this evening."
+                maxLength={2000}
+                value={adminNote}
+                onChange={(e) => setAdminNote(e.target.value)}
+                placeholder="e.g. Called customer, confirmed delivery address."
               />
             </Field>
           </section>
         ) : (
-          item.staff_note && (
+          item.admin_note && (
             <section className="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-3 text-sm">
-              <div className="text-xs font-semibold text-slate-500 mb-1">
-                Staff Note
-              </div>
-              <p className="text-slate-800 whitespace-pre-line">{item.staff_note}</p>
+              <div className="text-xs font-semibold text-slate-500 mb-1">Staff note</div>
+              <p className="text-slate-800 whitespace-pre-line">{item.admin_note}</p>
             </section>
           )
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirming}
+        title="Complete this order?"
+        tone="primary"
+        confirmLabel="Complete order"
+        loading={busy}
+        onClose={() => !busy && setConfirming(false)}
+        onConfirm={complete}
+        message={
+          <>
+            This creates a <strong>Cash on delivery</strong> order for <strong>{form.name || "the customer"}</strong> at
+            today&apos;s prices, with the delivery charge for their district. It then appears in the Orders list as
+            Pending and the customer is notified, like any other order.
+          </>
+        }
+      >
+        {dirty && <p className="text-xs text-slate-500">Your unsaved changes are saved first.</p>}
+        <p className="text-xs text-slate-500 flex items-center gap-1">
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Stock is held as soon as the order is created.
+        </p>
+      </ConfirmDialog>
     </Modal>
+  );
+}
+
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return <p className="text-xs text-rose-600 mt-1">{message}</p>;
+}
+
+function ReadOnly({
+  label,
+  value,
+  mono,
+  className,
+}: {
+  label: string;
+  value: string | null | undefined;
+  mono?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <div className="text-xs text-slate-400">{label}</div>
+      <div className={mono ? "font-mono font-semibold text-slate-900" : "text-slate-800"}>{value || "—"}</div>
+    </div>
   );
 }

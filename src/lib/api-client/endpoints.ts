@@ -300,6 +300,7 @@ export const ApiEndpoints = {
   GET_ADMIN_INCOMPLETE_ORDERS: '/admin/incomplete-orders',
   GET_ADMIN_INCOMPLETE_ORDER: '/admin/incomplete-orders/:id',
   UPDATE_ADMIN_INCOMPLETE_ORDER: '/admin/incomplete-orders/:id',
+  COMPLETE_ADMIN_INCOMPLETE_ORDER: '/admin/incomplete-orders/:id/complete',
 
   // 26 · Back Office: Accounting & Profit/Loss
   GET_ADMIN_ACCOUNTING_SUMMARY: '/admin/accounting/summary',

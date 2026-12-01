@@ -394,39 +394,63 @@ export interface BusinessApplication {
 /* Incomplete orders (abandoned carts & buy-now drafts)               */
 /* ------------------------------------------------------------------ */
 
-export type IncompleteOrderStatus = "incomplete" | "recovered" | "dismissed";
+/** `converted` is set by the order being placed (by the customer, or staff via Complete order). */
+export type IncompleteOrderStatus = "open" | "contacted" | "converted";
 
 export interface IncompleteOrderItem {
-  variant_id: number;
   product_id: number | null;
-  name: string;
-  label: string | null;
-  sku: string | null;
+  variant_id: number | null;
+  product_name: string;
+  variant_label: string | null;
+  sku: string;
   image_url: string | null;
   quantity: number;
   unit_price: number;
   line_total: number;
 }
 
+export interface IncompleteOrderAddress {
+  line1: string | null;
+  line2: string | null;
+  area: string | null;
+  district_id: number | null;
+  district?: string | null;
+  postcode: string | null;
+}
+
+/** GET /admin/incomplete-orders(/{id}). Money in poisha. */
 export interface IncompleteOrder {
   id: number;
-  source: OrderSource;
   status: IncompleteOrderStatus;
-  contact: {
-    name: string | null;
-    phone: string | null;
-    email: string | null;
-    address: string | null;
-  };
-  items: IncompleteOrderItem[];
-  item_count: number;
-  subtotal: number;
+  source: OrderSource;
+  is_logged_in: boolean;
+  /** Who to call: what they typed, else their account's details. */
+  contact: { name: string | null; phone: string | null; email: string | null };
+  /** The account (null for a visitor). */
+  customer?: { id: number; name: string; phone: string | null; email: string | null; is_active: boolean; deleted: boolean } | null;
+  address: IncompleteOrderAddress;
+  /** The customer's own note. */
   note: string | null;
-  staff_note: string | null;
-  recovered_order: {
-    id: number;
-    number: string;
-  } | null;
-  last_activity_at: string;
+  items: IncompleteOrderItem[];
+  items_count: number;
+  subtotal: number;
+  /** Staff's internal note. */
+  admin_note: string | null;
+  contacted_by: { id: number; name: string } | null;
+  contacted_at: string | null;
+  order: { id: number; number: string } | null;
+  converted_at: string | null;
   created_at: string;
+  last_activity_at: string;
+}
+
+/** PATCH /admin/incomplete-orders/{id}: every field optional; null clears one. */
+export interface IncompleteOrderUpdate {
+  status?: "open" | "contacted";
+  admin_note?: string | null;
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: Partial<Omit<IncompleteOrderAddress, "district">>;
+  note?: string | null;
 }

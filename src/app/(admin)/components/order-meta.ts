@@ -57,9 +57,9 @@ export const PAYMENT_STATUS_META: Record<PaymentStatus, { label: string; tone: B
 };
 
 export const INCOMPLETE_ORDER_STATUS_META: Record<IncompleteOrderStatus, { label: string; tone: BadgeTone }> = {
-  incomplete: { label: "Incomplete", tone: "amber" },
-  recovered: { label: "Recovered", tone: "green" },
-  dismissed: { label: "Dismissed", tone: "slate" },
+  open: { label: "Open", tone: "amber" },
+  contacted: { label: "Contacted", tone: "blue" },
+  converted: { label: "Order created", tone: "green" },
 };
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
