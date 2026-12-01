@@ -455,6 +455,8 @@ export function OrderDetailModal({
     ) ??
     0;
   const hasCostData = totalCost > 0;
+  /** Cost stays visible; the profit worked out from it needs its own permission. */
+  const canSeeProfit = can("profit.view");
   const netProductRevenue = (order?.totals?.subtotal ?? 0) - (order?.totals?.discount ?? 0);
   const estimatedGrossProfit = hasCostData ? netProductRevenue - totalCost : null;
   const estimatedMarginPct =
@@ -984,7 +986,7 @@ export function OrderDetailModal({
                   },
                   {
                     id: "financials" as const,
-                    label: "Payments, Refunds & Profit",
+                    label: canSeeProfit ? "Payments, Refunds & Profit" : "Payments & Refunds",
                     count: order.payments?.length || undefined,
                   },
                   {
@@ -1615,7 +1617,7 @@ export function OrderDetailModal({
                       </div>
                     </div>
 
-                    {hasCostData && estimatedGrossProfit !== null && (
+                    {canSeeProfit && hasCostData && estimatedGrossProfit !== null && (
                       <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
                         <span className="text-slate-500 flex items-center gap-1">
                           <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
@@ -1782,7 +1784,7 @@ export function OrderDetailModal({
             {tab === "financials" && (
               <div className="space-y-5">
                 {/* Profitability & Margin Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className={cn("grid grid-cols-1 gap-3", canSeeProfit ? "sm:grid-cols-4" : "sm:grid-cols-3")}>
                   <div className="rounded-xl ring-1 ring-slate-200 bg-white p-3.5">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       Grand Total
@@ -1819,25 +1821,27 @@ export function OrderDetailModal({
                     </div>
                   </div>
 
-                  <div className="rounded-xl ring-1 ring-slate-200 bg-white p-3.5">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      Est. Gross Profit
+                  {canSeeProfit && (
+                    <div className="rounded-xl ring-1 ring-slate-200 bg-white p-3.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Est. Gross Profit
+                      </div>
+                      <div className="text-lg font-black text-slate-900 tabular-nums mt-1">
+                        {estimatedGrossProfit !== null
+                          ? formatTaka(estimatedGrossProfit)
+                          : "—"}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {hasCostData
+                          ? `COGS ${formatTaka(totalCost)}${
+                              estimatedMarginPct !== null
+                                ? ` · ${estimatedMarginPct.toFixed(1)}% margin`
+                                : ""
+                            }`
+                          : "No item cost recorded"}
+                      </div>
                     </div>
-                    <div className="text-lg font-black text-slate-900 tabular-nums mt-1">
-                      {estimatedGrossProfit !== null
-                        ? formatTaka(estimatedGrossProfit)
-                        : "—"}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      {hasCostData
-                        ? `COGS ${formatTaka(totalCost)}${
-                            estimatedMarginPct !== null
-                              ? ` · ${estimatedMarginPct.toFixed(1)}% margin`
-                              : ""
-                          }`
-                        : "No item cost recorded"}
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Gateway / Recorded Payment Transactions */}
