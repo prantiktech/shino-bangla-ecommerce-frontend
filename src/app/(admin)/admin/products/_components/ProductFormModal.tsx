@@ -34,6 +34,9 @@ import { ProductPicker, ProductRef } from "@/app/(admin)/components/pickers";
 import { poishaToTaka, slugify, takaToPoisha } from "@/app/(admin)/components/format";
 
 type Option = { id: number; name: string; depth?: number };
+
+/** The backend's limit (ProductRules::MAX_ADDITIONAL_CATEGORIES). */
+const MAX_EXTRA_CATEGORIES = 10;
 type Tab = "details" | "media" | "variants" | "specs" | "seo" | "links";
 
 interface VariantRow {
@@ -57,6 +60,7 @@ interface FormState {
   name: string;
   slug: string;
   category_id: string;
+  additional_category_ids: number[];
   brand_id: string;
   status: ProductStatus;
   short_description: string;
@@ -100,6 +104,7 @@ const blankForm = (): FormState => ({
   name: "",
   slug: "",
   category_id: "",
+  additional_category_ids: [],
   brand_id: "",
   status: "draft",
   short_description: "",
@@ -131,6 +136,7 @@ function fromDetail(p: AdminProductDetail): FormState {
     name: p.name,
     slug: p.slug,
     category_id: str(p.category_id),
+    additional_category_ids: p.additional_category_ids ?? [],
     brand_id: str(p.brand_id),
     status: p.status,
     short_description: p.short_description ?? "",
@@ -175,7 +181,7 @@ function fromDetail(p: AdminProductDetail): FormState {
 /** Client-side checks that mirror the API rules, so most mistakes are caught before saving. */
 function validate(f: FormState): { tab: Tab; message: string } | null {
   if (!f.name.trim()) return { tab: "details", message: "Product name is required." };
-  if (!f.category_id) return { tab: "details", message: "Choose a category." };
+  if (!f.category_id) return { tab: "details", message: "Choose the main category." };
   if (f.video_url && !/^https:\/\//.test(f.video_url)) return { tab: "media", message: "The video link must start with https://." };
   if (f.variants.length === 0) return { tab: "variants", message: "Add at least one variant." };
   const skus = new Set<string>();
@@ -204,6 +210,8 @@ function toPayload(f: FormState): AdminProductPayload {
     name: f.name.trim(),
     slug: f.slug.trim() || null,
     category_id: Number(f.category_id),
+    // The main category is never sent as an extra one too.
+    additional_category_ids: f.additional_category_ids.filter((id) => id !== Number(f.category_id)),
     brand_id: f.brand_id ? Number(f.brand_id) : null,
     status: f.status,
     short_description: f.short_description.trim() || null,
@@ -399,8 +407,19 @@ export function ProductFormModal({
                     autoFocus
                   />
                 </Field>
-                <Field label="Category" required>
-                  <Select value={form.category_id} onChange={(e) => set("category_id", e.target.value)}>
+                <Field label="Main category" required hint="Decides VAT and the breadcrumb on the product page.">
+                  <Select
+                    value={form.category_id}
+                    onChange={(e) => {
+                      const main = e.target.value;
+                      // A category can't be the main one and an extra one at once.
+                      setForm((f) => ({
+                        ...f,
+                        category_id: main,
+                        additional_category_ids: f.additional_category_ids.filter((id) => String(id) !== main),
+                      }));
+                    }}
+                  >
                     <option value="">Choose a category</option>
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -419,6 +438,18 @@ export function ProductFormModal({
                       </option>
                     ))}
                   </Select>
+                </Field>
+                <Field
+                  label="Also show in"
+                  className="sm:col-span-2"
+                  hint={`Optional. The product is also listed on these category pages (up to ${MAX_EXTRA_CATEGORIES}).`}
+                >
+                  <AlsoShowIn
+                    categories={categories}
+                    mainId={form.category_id ? Number(form.category_id) : null}
+                    value={form.additional_category_ids}
+                    onChange={(ids) => set("additional_category_ids", ids)}
+                  />
                 </Field>
                 <Field label="URL slug" hint="Leave blank to generate from the name.">
                   <Input value={form.slug} onChange={(e) => set("slug", e.target.value)} maxLength={180} />
@@ -645,5 +676,68 @@ export function ProductFormModal({
         </div>
       )}
     </Modal>
+  );
+}
+
+/**
+ * "Also show in": the extra categories a product is listed under, as removable chips plus a
+ * dropdown to add one. The main category isn't offered (it already lists the product).
+ */
+function AlsoShowIn({
+  categories,
+  mainId,
+  value,
+  onChange,
+}: {
+  categories: Option[];
+  mainId: number | null;
+  value: number[];
+  onChange: (ids: number[]) => void;
+}) {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const chosen = value.filter((id) => id !== mainId);
+  const full = chosen.length >= MAX_EXTRA_CATEGORIES;
+
+  return (
+    <div className="space-y-2">
+      {chosen.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" aria-label="Also shown in">
+          {chosen.map((id) => (
+            <li
+              key={id}
+              className="inline-flex items-center gap-1 rounded-full bg-brand-50 ring-1 ring-brand-200 pl-2.5 pr-1 py-0.5 text-xs font-semibold text-brand-700"
+            >
+              {byId.get(id)?.name ?? `Category #${id}`}
+              <button
+                type="button"
+                aria-label={`Stop showing in ${byId.get(id)?.name ?? "this category"}`}
+                onClick={() => onChange(chosen.filter((x) => x !== id))}
+                className="p-0.5 rounded-full hover:bg-brand-100 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Select
+        value=""
+        disabled={full}
+        aria-label="Add a category to also show the product in"
+        onChange={(e) => {
+          const id = Number(e.target.value);
+          if (id && !chosen.includes(id)) onChange([...chosen, id]);
+        }}
+      >
+        <option value="">{full ? `Up to ${MAX_EXTRA_CATEGORIES} categories` : "Add a category…"}</option>
+        {categories.map((c) => (
+          <option key={c.id} value={c.id} disabled={c.id === mainId || chosen.includes(c.id)}>
+            {"— ".repeat(c.depth ?? 0)}
+            {c.name}
+            {c.id === mainId ? " (main)" : ""}
+          </option>
+        ))}
+      </Select>
+    </div>
   );
 }

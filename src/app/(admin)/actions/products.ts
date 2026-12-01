@@ -31,6 +31,8 @@ export interface AdminProductListItem {
   is_best_seller: boolean;
   brand: { id: number; name: string } | null;
   category: { id: number; name: string } | null;
+  /** How many "Also show in" categories the product has besides its main one. */
+  additional_categories_count?: number;
   image: MediaRef | null;
   updated_at: string;
 }
@@ -65,6 +67,9 @@ export interface AdminProductDetail {
   category_id: number;
   brand: { id: number; name: string } | null;
   category: { id: number; name: string } | null;
+  /** "Also show in": more categories the product is listed under. VAT and the breadcrumb follow `category`. */
+  additional_category_ids?: number[];
+  additional_categories?: { id: number; name: string }[];
   short_description: string | null;
   description: string | null;
   specifications: { key: string; value: string }[];
@@ -104,6 +109,7 @@ export interface AdminProductPayload {
   slug?: string | null;
   brand_id?: number | null;
   category_id?: number;
+  additional_category_ids?: number[];
   short_description?: string | null;
   description?: string | null;
   specifications?: { key: string; value: string }[] | null;

@@ -464,7 +464,17 @@ export function ProductsManagement({
                       </span>
                     </button>
                   </td>
-                  <td className={`${td} text-xs`}>{p.category?.name ?? "—"}</td>
+                  <td className={`${td} text-xs`}>
+                    {p.category?.name ?? "—"}
+                    {(p.additional_categories_count ?? 0) > 0 && (
+                      <span
+                        className="ml-1 text-slate-400"
+                        title={`Also shown in ${p.additional_categories_count} more ${p.additional_categories_count === 1 ? "category" : "categories"}`}
+                      >
+                        · +{p.additional_categories_count}
+                      </span>
+                    )}
+                  </td>
                   <td className={`${td} text-right tabular-nums whitespace-nowrap`}>
                     {p.min_price === p.max_price ? formatTaka(p.min_price) : `${formatTaka(p.min_price)} – ${formatTaka(p.max_price)}`}
                   </td>

@@ -440,6 +440,14 @@ export function CategoriesManagement({ initialCategories }: CategoriesManagement
                       <span className="px-2.5 py-1 bg-slate-100 text-slate-700 text-[11px] font-bold rounded-full">
                         {cat.products_count ?? 0} products
                       </span>
+                      {(cat.linked_products_count ?? 0) > 0 && (
+                        <span
+                          className="block mt-1 text-[10px] text-slate-400"
+                          title="Products whose main category is elsewhere but which are also shown here"
+                        >
+                          +{cat.linked_products_count} also shown
+                        </span>
+                      )}
                     </td>
 
                     {/* Active Status */}
