@@ -435,7 +435,7 @@ export function ProductFormModal({
                 <Textarea value={form.short_description} onChange={(e) => set("short_description", e.target.value)} rows={2} maxLength={1000} />
               </Field>
               <Field label="Full description">
-                <HtmlEditor value={form.description} onChange={(v) => set("description", v)} rows={10} />
+                <HtmlEditor value={form.description} onChange={(v) => set("description", v)} rows={10} allowImages />
               </Field>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl ring-1 ring-slate-200 p-4">
                 <Toggle checked={form.is_featured} onChange={(v) => set("is_featured", v)} label="Featured" description="Home page featured section" />

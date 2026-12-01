@@ -600,7 +600,8 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
                 {product.description ? (
                   <div
                     dangerouslySetInnerHTML={{ __html: product.description }}
-                    className="leading-relaxed"
+                    // Pictures placed in the description fit the column on every screen.
+                    className="leading-relaxed [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_img]:my-3"
                   />
                 ) : (
                   <p>{product.short_description || "Detailed description coming soon."}</p>

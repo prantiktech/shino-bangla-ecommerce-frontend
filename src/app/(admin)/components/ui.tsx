@@ -1193,17 +1193,71 @@ export function HtmlEditor({
   onChange,
   rows = 10,
   placeholder,
+  allowImages = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   rows?: number;
   placeholder?: string;
+  /**
+   * Adds an "Insert image" button that uploads a picture and places an <img> at the cursor.
+   * Only where the backend keeps such images (product descriptions): elsewhere an image used
+   * only in the text is an unattached upload, which the daily prune deletes.
+   */
+  allowImages?: boolean;
 }) {
   const [mode, setMode] = useState<"edit" | "preview">("edit");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  // Where the cursor was last, so an image goes there even after the textarea loses focus.
+  const caret = useRef<number | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+
+  const rememberCaret = () => {
+    if (textareaRef.current) caret.current = textareaRef.current.selectionStart;
+  };
+
+  const insertImage = async (file?: File) => {
+    if (!file) return;
+    setUploading(true);
+    setImageError(null);
+    const r = await uploadFile(file);
+    setUploading(false);
+    if (fileRef.current) fileRef.current.value = "";
+    if (!r.ok) {
+      setImageError(r.message);
+      return;
+    }
+
+    const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    const alt = file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
+    const tag = `<img src="${attr(r.media.url)}" alt="${attr(alt)}" />`;
+
+    const at = Math.min(caret.current ?? value.length, value.length);
+    const before = value.slice(0, at);
+    const after = value.slice(at);
+    // Keep the image on its own line, between paragraphs.
+    const lead = before === "" || before.endsWith("\n") ? "" : "\n";
+    const trail = after.startsWith("\n") ? "" : "\n";
+    const inserted = `${lead}${tag}${trail}`;
+    onChange(before + inserted + after);
+
+    const nextCaret = at + inserted.length;
+    caret.current = nextCaret;
+    setMode("edit");
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextCaret, nextCaret);
+    });
+  };
+
   return (
     <div className="rounded-lg border border-slate-200 overflow-hidden focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
-      <div className="flex items-center justify-between bg-slate-50 border-b border-slate-200 px-2 py-1.5">
-        <div className="flex gap-1">
+      <div className="flex items-center justify-between gap-2 bg-slate-50 border-b border-slate-200 px-2 py-1.5">
+        <div className="flex items-center gap-1">
           {(["edit", "preview"] as const).map((m) => (
             <button
               key={m}
@@ -1217,13 +1271,43 @@ export function HtmlEditor({
               {m}
             </button>
           ))}
+          {allowImages && (
+            <>
+              <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading}
+                title="Upload a picture and place it where the cursor is"
+                className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-white hover:ring-1 hover:ring-slate-200 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+              >
+                {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}
+                {uploading ? "Uploading…" : "Insert image"}
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => void insertImage(e.target.files?.[0])}
+              />
+            </>
+          )}
         </div>
-        <span className="text-[11px] text-slate-400">HTML supported</span>
+        <span className="text-[11px] text-slate-400 hidden sm:inline">HTML supported</span>
       </div>
+      {imageError && (
+        <p role="alert" className="px-3 py-1.5 text-xs text-rose-600 bg-rose-50 border-b border-rose-100">
+          {imageError}
+        </p>
+      )}
       {mode === "edit" ? (
         <textarea
+          ref={textareaRef}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onSelect={rememberCaret}
+          onBlur={rememberCaret}
           rows={rows}
           placeholder={placeholder}
           className="w-full px-3 py-2.5 text-sm font-mono leading-relaxed text-slate-800 focus:outline-none resize-y"
