@@ -1,12 +1,13 @@
 "use server";
 
 import { adminList, adminRequest, QueryParams } from "./_request";
-import type { IncompleteOrder, IncompleteOrderStatus } from "@/types/admin-orders";
+import type { IncompleteOrder, IncompleteOrderUpdate } from "@/types/admin-orders";
 
 /**
- * GET /admin/incomplete-orders
- * Filters: status ('incomplete' | 'recovered' | 'dismissed'), source ('cart' | 'buy_now'),
- * has_phone (1 | 0), q (search name/phone/email), page, per_page.
+ * GET /admin/incomplete-orders — most recently active first.
+ * Filters: status ('open' | 'contacted' | 'converted'), source ('cart' | 'buy_now'),
+ * logged_in (1 | 0), from, to (last activity), q (name/phone/email), page, per_page.
+ * `meta.statuses` counts each status.
  */
 export async function getAdminIncompleteOrdersAction(params?: QueryParams) {
   return adminList<IncompleteOrder>(
@@ -30,12 +31,10 @@ export async function getAdminIncompleteOrderAction(id: number | string) {
 
 /**
  * PATCH /admin/incomplete-orders/{id}
- * Update `status` ('incomplete' | 'recovered' | 'dismissed') and/or `staff_note` (max 1000 chars).
+ * `status` ('open' | 'contacted'), `admin_note`, and the customer's details
+ * (name, phone, email, address, note). Only fields sent change. Details are refused once converted.
  */
-export async function updateAdminIncompleteOrderAction(
-  id: number | string,
-  payload: { status?: IncompleteOrderStatus; staff_note?: string | null }
-) {
+export async function updateAdminIncompleteOrderAction(id: number | string, payload: IncompleteOrderUpdate) {
   return adminRequest<IncompleteOrder>(
     "PATCH",
     "UPDATE_ADMIN_INCOMPLETE_ORDER",
@@ -44,5 +43,18 @@ export async function updateAdminIncompleteOrderAction(
       pathParams: { id },
       body: payload,
     }
+  );
+}
+
+/**
+ * POST /admin/incomplete-orders/{id}/complete — place it as a cash-on-delivery order at today's prices.
+ * Answers the record, now `converted`, with `order` {id, number}. Needs name, phone, address line 1 and district.
+ */
+export async function completeAdminIncompleteOrderAction(id: number | string) {
+  return adminRequest<IncompleteOrder>(
+    "POST",
+    "COMPLETE_ADMIN_INCOMPLETE_ORDER",
+    "Failed to complete the order",
+    { pathParams: { id } }
   );
 }

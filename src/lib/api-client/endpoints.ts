@@ -151,9 +151,12 @@ export const ApiEndpoints = {
   // 15 · Back Office: Orders
   GET_ADMIN_ORDERS: '/admin/orders',
   CREATE_ADMIN_ORDER: '/admin/orders',
+  GET_ADMIN_ORDERABLE_VARIANTS: '/admin/orders/variants',
+  QUOTE_ADMIN_ORDER: '/admin/orders/quote',
   GET_ADMIN_ORDER: '/admin/orders/:id',
   UPDATE_ADMIN_ORDER_STATUS: '/admin/orders/:id/status',
   UPDATE_ADMIN_ORDER_PAYMENT: '/admin/orders/:id/payment',
+  UPDATE_ADMIN_ORDER_ADDRESS: '/admin/orders/:id/address',
   GET_ADMIN_ORDER_INVOICE: '/admin/orders/:id/invoice',
   GET_ADMIN_ORDER_REFUNDS: '/admin/orders/:id/refunds',
   CREATE_ADMIN_ORDER_REFUND: '/admin/orders/:id/refunds',
@@ -300,12 +303,13 @@ export const ApiEndpoints = {
   GET_ADMIN_INCOMPLETE_ORDERS: '/admin/incomplete-orders',
   GET_ADMIN_INCOMPLETE_ORDER: '/admin/incomplete-orders/:id',
   UPDATE_ADMIN_INCOMPLETE_ORDER: '/admin/incomplete-orders/:id',
+  COMPLETE_ADMIN_INCOMPLETE_ORDER: '/admin/incomplete-orders/:id/complete',
 
   // 26 · Back Office: Accounting & Profit/Loss
   GET_ADMIN_ACCOUNTING_SUMMARY: '/admin/accounting/summary',
   GET_ADMIN_ACCOUNTING_TIMELINE: '/admin/accounting/timeline',
   GET_ADMIN_ACCOUNTING_BREAKDOWN: '/admin/accounting/breakdown',
-  GET_ADMIN_ACCOUNTING_COLLECTION: '/admin/accounting/collection',
+  GET_ADMIN_ACCOUNTING_CASH: '/admin/accounting/cash',
   GET_ADMIN_ACCOUNTING_STOCK: '/admin/accounting/stock',
   GET_ADMIN_ACCOUNTING_PROFIT_AND_LOSS: '/admin/accounting/profit-and-loss',
   GET_ADMIN_EXPENSE_CATEGORIES: '/admin/accounting/expense-categories',

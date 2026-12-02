@@ -119,7 +119,7 @@ function ApplicationDetail({
         open
         onClose={() => !busy && !confirmDelete && onClose()}
         size="lg"
-        title={app ? app.business.name : "Business application"}
+        title={app ? app.business.name ?? app.contact.name : "Business application"}
         description={app ? `Applied ${formatDateTime(app.created_at)}` : undefined}
         footer={
           app ? (
@@ -165,21 +165,26 @@ function ApplicationDetail({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <section className="rounded-xl ring-1 ring-slate-200 p-4 space-y-2">
                 <h3 className="font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-slate-400" /> Business
+                  <Building2 className="w-4 h-4 text-slate-400" /> Request
                 </h3>
-                <Detail label="Type" value={app.business.type_label} />
-                <Detail label="Trade licence no." value={app.business.trade_license_number} mono />
-                <Detail label="BIN / TIN" value={app.business.bin_tin} mono />
-                <Detail
-                  label="Address"
-                  value={
-                    <span className="flex items-start gap-1">
-                      <MapPin className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />
-                      {[app.business.address, app.business.district].filter(Boolean).join(", ")}
-                    </span>
-                  }
-                />
-                <Detail label="Interested in" value={app.business.interested_in} />
+                <Detail label="Company" value={app.business.name} />
+                {/* Asked on the form only until the product picker replaced it. */}
+                {app.business.brand_preference && <Detail label="Brand preference" value={app.business.brand_preference} />}
+                {/* Applications from the old wholesale form also carry these. */}
+                {app.business.type_label && <Detail label="Type" value={app.business.type_label} />}
+                {app.business.trade_license_number && <Detail label="Trade licence no." value={app.business.trade_license_number} mono />}
+                {app.business.bin_tin && <Detail label="BIN / TIN" value={app.business.bin_tin} mono />}
+                {(app.business.address || app.business.district) && (
+                  <Detail
+                    label="Address"
+                    value={
+                      <span className="flex items-start gap-1">
+                        <MapPin className="w-3.5 h-3.5 mt-0.5 text-slate-400 shrink-0" />
+                        {[app.business.address, app.business.district].filter(Boolean).join(", ")}
+                      </span>
+                    }
+                  />
+                )}
               </section>
               <section className="rounded-xl ring-1 ring-slate-200 p-4 space-y-2">
                 <h3 className="font-semibold text-slate-900 flex items-center gap-1.5">
@@ -208,6 +213,38 @@ function ApplicationDetail({
               </section>
             </div>
 
+            {!!app.products?.length && (
+              <section className="rounded-xl ring-1 ring-slate-200 p-4">
+                <h3 className="font-semibold text-slate-900 mb-2">Interested products ({app.products.length})</h3>
+                <ul className="divide-y divide-slate-100">
+                  {app.products.map((p, i) => (
+                    <li key={`${p.id ?? "gone"}-${i}`} className="flex items-center justify-between gap-3 py-1.5">
+                      <span className="text-slate-800">{p.name}</span>
+                      {p.slug ? (
+                        <a
+                          href={`/products/${p.slug}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-primary hover:underline shrink-0"
+                        >
+                          View <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="text-xs text-slate-400 shrink-0">No longer in the shop</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {app.business.interested_in && (
+              <section className="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-4">
+                <h3 className="font-semibold text-slate-900 mb-1">{app.products?.length ? "Other items or details" : "Interested products"}</h3>
+                <p className="text-slate-700 whitespace-pre-line">{app.business.interested_in}</p>
+              </section>
+            )}
+
             {app.message && (
               <section className="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-4">
                 <h3 className="font-semibold text-slate-900 mb-1">Message</h3>
@@ -216,9 +253,9 @@ function ApplicationDetail({
             )}
 
             <section className="space-y-2">
-              <h3 className="font-semibold text-slate-900">Documents</h3>
+              <h3 className="font-semibold text-slate-900">Files</h3>
               {!app.documents?.length ? (
-                <p className="text-slate-500">No documents attached.</p>
+                <p className="text-slate-500">No files attached.</p>
               ) : (
                 <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {app.documents.map((d) => (
@@ -275,7 +312,7 @@ function ApplicationDetail({
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this application?"
-        message="The application and its trade licence and NID files are erased permanently."
+        message="The request and its attached files are erased permanently."
         confirmLabel="Delete application"
         loading={busy}
         onConfirm={remove}
@@ -323,6 +360,15 @@ export function BusinessApplicationsManagement({
     else if (!opts.silent) error(res.error.message);
   };
 
+  /**
+   * Reload the current page quietly after a change, so the New count, the total and the
+   * "Showing x–y" range always match the server.
+   */
+  const refresh = async (toPage = page) => {
+    if (toPage !== page) setPage(toPage);
+    await load({ page: toPage, silent: true });
+  };
+
   const autoPoll = useAutoPoll(
     async () => {
       await load({ silent: true });
@@ -342,7 +388,7 @@ export function BusinessApplicationsManagement({
       <PageHeader
         icon={Briefcase}
         title="Business applications"
-        description="Wholesale requests from businesses, with their trade licence and NID."
+        description="Quotation requests from the B2B Request form, with their attached files."
         actions={<AutoPollToggle controller={autoPoll} loading={loading} label="Live 1m" />}
       />
       <NoticeBanner notice={notice ?? (initialError ? { type: "error", message: initialError } : null)} onClose={clear} />
@@ -370,7 +416,7 @@ export function BusinessApplicationsManagement({
             setQ(v);
             debounced(v);
           }}
-          placeholder="Business, contact, phone or licence"
+          placeholder="Company, name, phone or email"
           className="lg:w-80"
         />
       </div>
@@ -380,7 +426,7 @@ export function BusinessApplicationsManagement({
           <th className={`${th} w-12 text-center`}>#</th>
           <th className={th}>Business</th>
           <th className={th}>Contact</th>
-          <th className={th}>District</th>
+          <th className={th}>Products</th>
           <th className={th}>Status</th>
           <th className={th}>Applied</th>
           <th className={`${th} text-right`}>
@@ -393,7 +439,7 @@ export function BusinessApplicationsManagement({
           ) : list.data.length === 0 ? (
             <tr>
               <td colSpan={7}>
-                <EmptyState icon={Briefcase} title="No applications" description={status || q ? "Try another filter." : "Applications from the wholesale form appear here."} />
+                <EmptyState icon={Briefcase} title="No applications" description={status || q ? "Try another filter." : "Requests from the B2B Request form appear here."} />
               </td>
             </tr>
           ) : (
@@ -404,24 +450,27 @@ export function BusinessApplicationsManagement({
                 <tr key={a.id} className="hover:bg-slate-50/60 cursor-pointer" onClick={() => setViewing(a.id)}>
                   <td className={`${td} text-center text-xs font-semibold text-slate-400 tabular-nums`}>{rowNumber}</td>
                   <td className={td}>
-                    <div className="font-medium text-slate-900">{a.business.name}</div>
+                    <div className="font-medium text-slate-900">{a.business.name ?? a.contact.name}</div>
                     <div className="text-xs text-slate-500">
-                      {a.business.type_label}
-                      {a.documents_count ? ` · ${a.documents_count} document${a.documents_count === 1 ? "" : "s"}` : ""}
+                      {[a.business.type_label, a.documents_count ? `${a.documents_count} file${a.documents_count === 1 ? "" : "s"}` : null]
+                        .filter(Boolean)
+                        .join(" · ") || "No files"}
                     </div>
                   </td>
                   <td className={td}>
                     <div className="text-slate-800">{a.contact.name}</div>
                     <div className="text-xs text-slate-500 font-mono">{a.contact.phone}</div>
                   </td>
-                  <td className={`${td} text-slate-600`}>{a.business.district ?? "—"}</td>
+                  <td className={`${td} text-slate-600`}>
+                    {a.products_count ? `${a.products_count} product${a.products_count === 1 ? "" : "s"}` : "—"}
+                  </td>
                   <td className={td}>
                     <Badge tone={st.tone}>{st.label}</Badge>
                   </td>
                   <td className={`${td} text-xs text-slate-500 whitespace-nowrap`}>{formatDateTime(a.created_at)}</td>
                   <td className={`${td} text-right`}>
                     <IconButton
-                      label={`Open ${a.business.name}`}
+                      label={`Open ${a.business.name ?? a.contact.name}`}
                       icon={ExternalLink}
                       tone="primary"
                       onClick={(e) => {
@@ -457,20 +506,16 @@ export function BusinessApplicationsManagement({
           id={viewing}
           onClose={() => setViewing(null)}
           onUpdated={(a) => {
-            setList((l) => {
-              const before = l.data.find((x) => x.id === a.id)?.status;
-              const delta = (before === "new" ? -1 : 0) + (a.status === "new" && before !== "new" ? 1 : 0);
-              const counts = l.meta.counts?.new !== undefined ? { ...l.meta.counts, new: Math.max(0, l.meta.counts.new + delta) } : l.meta.counts;
-              return {
-                data: status && a.status !== status ? l.data.filter((x) => x.id !== a.id) : l.data.map((x) => (x.id === a.id ? { ...x, ...a } : x)),
-                meta: { ...l.meta, counts },
-              };
-            });
+            // Show the change at once, then take the counts and range from the API.
+            setList((l) => ({ ...l, data: l.data.map((x) => (x.id === a.id ? { ...x, ...a } : x)) }));
+            void refresh();
           }}
           onDeleted={(deletedId) => {
             setViewing(null);
-            setList((l) => ({ ...l, data: l.data.filter((x) => x.id !== deletedId), meta: { ...l.meta, total: Math.max(0, l.meta.total - 1) } }));
+            setList((l) => ({ ...l, data: l.data.filter((x) => x.id !== deletedId) }));
             success("Application deleted.");
+            // The last row of a later page: step back so the page isn't left empty.
+            void refresh(list.data.length === 1 && page > 1 ? page - 1 : page);
           }}
         />
       )}

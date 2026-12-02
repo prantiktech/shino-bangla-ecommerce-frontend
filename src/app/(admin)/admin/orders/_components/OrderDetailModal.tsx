@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
   AlertCircle,
   ArrowRight,
@@ -13,7 +12,6 @@ import {
   Clock,
   Copy,
   CreditCard,
-  ExternalLink,
   FileText,
   Globe,
   History,
@@ -23,9 +21,11 @@ import {
   Package,
   PackageCheck,
   PauseCircle,
+  Pencil,
   Phone,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   ShoppingBag,
   Sparkles,
@@ -33,10 +33,12 @@ import {
   Truck,
   Undo2,
   User,
+  UserCheck,
   XCircle,
 } from "lucide-react";
 import {
   getAdminOrderAction,
+  getAdminOrdersAction,
   setAdminOrderPaymentAction,
   updateAdminOrderStatusAction,
 } from "@/app/(admin)/actions/orders";
@@ -62,6 +64,7 @@ import {
   ORDER_STATUS_META,
   PAYMENT_STATUS_META,
   metaFor,
+  orderSourceLabel,
   timeAgo,
 } from "@/app/(admin)/components/order-meta";
 import { useCan } from "@/app/(admin)/components/permissions";
@@ -70,6 +73,8 @@ import { cn } from "@/lib/utils";
 import { AdminInvoiceButton, OrderRefundsPanel } from "./OrderRefundsPanel";
 import { ShipmentCard, ShipWithCourierDialog } from "./ShipmentPanel";
 import { OrderFraudPanel } from "./OrderFraudPanel";
+import { DeliveryAddressEditor } from "./DeliveryAddressEditor";
+import type { DistrictOption } from "./CreateOrderModal";
 
 type ModalTab = "overview" | "financials" | "timeline" | "fraud";
 
@@ -195,11 +200,17 @@ export function OrderDetailModal({
   orderId,
   onClose,
   onChanged,
+  onShowPhoneOrders,
+  districts = [],
 }: {
   orderId: number;
   onClose: () => void;
   /** Called with the updated order after any change, so the list row can follow. */
   onChanged: (order: AdminOrderDetail) => void;
+  /** Closes the modal and filters the order list down to this phone number. */
+  onShowPhoneOrders: (phone: string) => void;
+  /** Districts for the delivery address editor. */
+  districts?: DistrictOption[];
 }) {
   const can = useCan();
   const [order, setOrder] = useState<AdminOrderDetail | null>(null);
@@ -207,6 +218,8 @@ export function OrderDetailModal({
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<ModalTab>("overview");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  /** How many orders the list search finds for this phone; null until known. */
+  const [phoneOrders, setPhoneOrders] = useState<{ phone: string; total: number } | null>(null);
 
   const [nextStatus, setNextStatus] = useState<OrderStatus | "">("");
   const [note, setNote] = useState("");
@@ -220,6 +233,7 @@ export function OrderDetailModal({
   const [partialNote, setPartialNote] = useState("");
   const [paidNoteOpen, setPaidNoteOpen] = useState(false);
   const [paidNote, setPaidNote] = useState("");
+  const [editingAddress, setEditingAddress] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -232,6 +246,20 @@ export function OrderDetailModal({
       cancelled = true;
     };
   }, [orderId]);
+
+  // Same search the "orders by this phone" link runs, so the count matches the list it opens.
+  const phone = order?.customer.phone ?? "";
+  useEffect(() => {
+    if (!phone) return;
+    let cancelled = false;
+    getAdminOrdersAction({ q: phone, per_page: 1 }).then((res) => {
+      if (!cancelled && res.success) setPhoneOrders({ phone, total: res.data.meta.total });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [phone]);
+  const phoneOrderCount = phoneOrders && phoneOrders.phone === phone ? phoneOrders.total : null;
 
   const copyText = (key: string, value: string) => {
     if (!value) return;
@@ -436,6 +464,8 @@ export function OrderDetailModal({
     ) ??
     0;
   const hasCostData = totalCost > 0;
+  /** Cost stays visible; the profit worked out from it needs its own permission. */
+  const canSeeProfit = can("profit.view");
   const netProductRevenue = (order?.totals?.subtotal ?? 0) - (order?.totals?.discount ?? 0);
   const estimatedGrossProfit = hasCostData ? netProductRevenue - totalCost : null;
   const estimatedMarginPct =
@@ -468,7 +498,11 @@ export function OrderDetailModal({
         description={
           order
             ? `Placed ${formatDateTime(order.placed_at)} (${timeAgo(order.placed_at)}) · ${
-                order.source === "buy_now" ? "Express Buy Now" : "Standard Cart Checkout"
+                order.placed_by
+                  ? `Created by ${order.placed_by.name}`
+                  : order.source === "buy_now"
+                  ? "Express Buy Now"
+                  : "Standard Cart Checkout"
               }`
             : undefined
         }
@@ -542,8 +576,28 @@ export function OrderDetailModal({
 
                 <span className="inline-flex items-center gap-1 text-xs font-medium bg-white/10 text-slate-200 px-2.5 py-1 rounded-lg">
                   <ShoppingBag className="w-3.5 h-3.5 text-sky-400" />
-                  {order.source === "buy_now" ? "Buy Now" : "Cart"}
+                  {orderSourceLabel(order.source)}
                 </span>
+
+                {order.placed_by && (
+                  <span
+                    className="inline-flex items-center gap-1 text-xs font-medium bg-white/10 text-slate-200 px-2.5 py-1 rounded-lg"
+                    title="The staff member who placed this order for the customer"
+                  >
+                    <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    Created by {order.placed_by.name}
+                  </span>
+                )}
+
+                {order.handled_by && (
+                  <span
+                    className="inline-flex items-center gap-1 text-xs font-medium bg-white/10 text-slate-200 px-2.5 py-1 rounded-lg"
+                    title={`Last changed ${formatDateTime(order.handled_by.at)}`}
+                  >
+                    <User className="w-3.5 h-3.5 text-sky-400" />
+                    Handled by {order.handled_by.name}
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
@@ -965,7 +1019,7 @@ export function OrderDetailModal({
                   },
                   {
                     id: "financials" as const,
-                    label: "Payments, Refunds & Profit",
+                    label: canSeeProfit ? "Payments, Refunds & Profit" : "Payments & Refunds",
                     count: order.payments?.length || undefined,
                   },
                   {
@@ -1420,13 +1474,16 @@ export function OrderDetailModal({
                     </div>
 
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                      <Link
-                        href={`/admin/orders?q=${encodeURIComponent(order.customer.phone)}`}
-                        onClick={onClose}
-                        className="text-[#FF5B00] font-semibold hover:underline inline-flex items-center gap-1"
+                      <button
+                        type="button"
+                        onClick={() => onShowPhoneOrders(order.customer.phone)}
+                        className="text-[#FF5B00] font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
-                        All orders by this phone <ExternalLink className="w-3 h-3" />
-                      </Link>
+                        {phoneOrderCount === null
+                          ? "All orders by this phone"
+                          : `${phoneOrderCount} ${phoneOrderCount === 1 ? "order" : "orders"} by this phone`}{" "}
+                        <Search className="w-3 h-3" />
+                      </button>
                       {can("fraud.view") && (
                         <button
                           type="button"
@@ -1446,34 +1503,63 @@ export function OrderDetailModal({
                         <h3 className="font-bold text-slate-900 flex items-center gap-1.5">
                           <MapPin className="w-4 h-4 text-[#FF5B00]" /> Delivery Address
                         </h3>
-                        {order.shipping_address && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              copyText(
-                                "addr",
-                                formatAddressLines(order.shipping_address)
-                              )
-                            }
-                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
-                            title="Copy full address"
-                          >
-                            {copiedKey === "addr" ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                <span className="text-emerald-600">Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Copy</span>
-                              </>
+                        {!editingAddress && (
+                          <div className="flex items-center gap-3">
+                            {can("orders.update") && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOk(null);
+                                  setEditingAddress(true);
+                                }}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                                title="Edit delivery address"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                              </button>
                             )}
-                          </button>
+                            {order.shipping_address && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyText(
+                                    "addr",
+                                    formatAddressLines(order.shipping_address)
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                                title="Copy full address"
+                              >
+                                {copiedKey === "addr" ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span className="text-emerald-600">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
 
-                      {order.shipping_address ? (
+                      {editingAddress ? (
+                        <DeliveryAddressEditor
+                          order={order}
+                          districts={districts}
+                          onCancel={() => setEditingAddress(false)}
+                          onSaved={async (updated, message) => {
+                            const full = await ensureFull(order.id, updated);
+                            setEditingAddress(false);
+                            if (full) apply(full, message);
+                          }}
+                        />
+                      ) : order.shipping_address ? (
                         <div className="space-y-1 text-xs text-slate-600 bg-slate-50 rounded-xl p-3">
                           <p className="font-bold text-slate-900 text-sm">
                             {order.shipping_address.name}
@@ -1593,7 +1679,7 @@ export function OrderDetailModal({
                       </div>
                     </div>
 
-                    {hasCostData && estimatedGrossProfit !== null && (
+                    {canSeeProfit && hasCostData && estimatedGrossProfit !== null && (
                       <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
                         <span className="text-slate-500 flex items-center gap-1">
                           <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
@@ -1760,7 +1846,7 @@ export function OrderDetailModal({
             {tab === "financials" && (
               <div className="space-y-5">
                 {/* Profitability & Margin Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className={cn("grid grid-cols-1 gap-3", canSeeProfit ? "sm:grid-cols-4" : "sm:grid-cols-3")}>
                   <div className="rounded-xl ring-1 ring-slate-200 bg-white p-3.5">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       Grand Total
@@ -1797,25 +1883,27 @@ export function OrderDetailModal({
                     </div>
                   </div>
 
-                  <div className="rounded-xl ring-1 ring-slate-200 bg-white p-3.5">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      Est. Gross Profit
+                  {canSeeProfit && (
+                    <div className="rounded-xl ring-1 ring-slate-200 bg-white p-3.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Est. Gross Profit
+                      </div>
+                      <div className="text-lg font-black text-slate-900 tabular-nums mt-1">
+                        {estimatedGrossProfit !== null
+                          ? formatTaka(estimatedGrossProfit)
+                          : "—"}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {hasCostData
+                          ? `COGS ${formatTaka(totalCost)}${
+                              estimatedMarginPct !== null
+                                ? ` · ${estimatedMarginPct.toFixed(1)}% margin`
+                                : ""
+                            }`
+                          : "No item cost recorded"}
+                      </div>
                     </div>
-                    <div className="text-lg font-black text-slate-900 tabular-nums mt-1">
-                      {estimatedGrossProfit !== null
-                        ? formatTaka(estimatedGrossProfit)
-                        : "—"}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      {hasCostData
-                        ? `COGS ${formatTaka(totalCost)}${
-                            estimatedMarginPct !== null
-                              ? ` · ${estimatedMarginPct.toFixed(1)}% margin`
-                              : ""
-                          }`
-                        : "No item cost recorded"}
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Gateway / Recorded Payment Transactions */}

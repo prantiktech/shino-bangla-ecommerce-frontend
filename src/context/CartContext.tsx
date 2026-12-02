@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useCallback, ReactNode } from "react";
+import React, { createContext, useContext, useEffect, useState, useCallback, useSyncExternalStore, ReactNode } from "react";
 import { Product, CartItem } from "@/types";
 import {
   getCartAction,
@@ -9,9 +9,22 @@ import {
   apiRemoveCartItemAction,
 } from "@/app/(user)/actions/cart";
 import { getProductBySlugAction } from "@/app/(user)/actions/products";
-import { saveIncompleteOrderAction } from "@/app/(user)/actions/checkout";
+import { getDefaultDeliveryDistrictAction, saveIncompleteOrderAction } from "@/app/(user)/actions/checkout";
+import { rememberedDeliveryDistrict, subscribeDeliveryDistrict } from "@/lib/utils/delivery-district";
 import { poishaToTaka } from "@/lib/utils/money";
 import { imageSrc } from "@/lib/utils/image";
+
+/** The server's figures for the cart, in taka, for the district the drawer shows. */
+export interface CartTotals {
+  subtotal: number;
+  vat: number;
+  delivery: number;
+  total: number;
+  /** The zone the delivery charge is for, e.g. "Inside Dhaka". */
+  zoneName: string | null;
+  /** The normal charge was waived by the zone's "free delivery above". */
+  freeApplied: boolean;
+}
 
 interface CartContextType {
   cart: CartItem[];
@@ -21,6 +34,8 @@ interface CartContextType {
   clearCart: () => void;
   totalItems: number;
   subtotal: number;
+  /** null until the server has answered (or when it cannot); the drawer then shows the local subtotal. */
+  totals: CartTotals | null;
   isCartOpen: boolean;
   setIsCartOpen: (open: boolean) => void;
   quickViewProduct: Product | null;
@@ -31,6 +46,13 @@ interface CartContextType {
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
+/** Inside Dhaka's district id, looked up once per page load. */
+let defaultDistrictLookup: Promise<number | null> | null = null;
+function defaultDistrict(): Promise<number | null> {
+  defaultDistrictLookup ??= getDefaultDeliveryDistrictAction().catch(() => null);
+  return defaultDistrictLookup;
+}
+
 const LOCAL_KEY = "nogod_bazar_cart";
 
 export function CartProvider({ children }: { children: ReactNode }) {
@@ -39,6 +61,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [totals, setTotals] = useState<CartTotals | null>(null);
+  /** Bumped after each change the server has confirmed, so the totals are fetched again. */
+  const [serverVersion, setServerVersion] = useState(0);
+  const synced = useCallback(() => setServerVersion((v) => v + 1), []);
 
   // Helper to map backend items to CartItem[]
   const mapApiCartToItems = (apiCart: any): CartItem[] => {
@@ -71,6 +97,35 @@ export function CartProvider({ children }: { children: ReactNode }) {
       apiCartItemId: item.id,
     }));
   };
+
+  // ─── Delivery and totals for the drawer ───────────────────────────────────
+  // The district last chosen at checkout, else Inside Dhaka's. Resolved once per page load.
+  const rememberedDistrict = useSyncExternalStore(subscribeDeliveryDistrict, rememberedDeliveryDistrict, () => null);
+
+  useEffect(() => {
+    if (!isCartOpen) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const districtId = rememberedDistrict ?? (await defaultDistrict());
+      const res = await getCartAction(districtId ?? undefined);
+      if (cancelled || !res.success) return;
+      const data = res.data?.data ?? res.data;
+      const t = data?.totals;
+      if (!t) return;
+      setTotals({
+        subtotal: poishaToTaka(t.subtotal ?? 0),
+        vat: poishaToTaka(t.vat ?? 0),
+        delivery: poishaToTaka(t.shipping ?? 0),
+        total: poishaToTaka(t.grand_total ?? 0),
+        zoneName: data?.shipping?.zone_name ?? null,
+        freeApplied: Boolean(data?.shipping?.free_applied),
+      });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isCartOpen, serverVersion, rememberedDistrict]);
 
   // ─── Hydrate from localStorage and API on mount ───────────────────────────
   useEffect(() => {
@@ -163,6 +218,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
             return;
           }
           const apiCart = added.data;
+          synced();
 
           // Sync whole cart from server response if available
           const serverItems = mapApiCartToItems(apiCart);
@@ -207,7 +263,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [showToast]
+    [showToast, synced]
   );
 
   // ─── Remove from cart ─────────────────────────────────────────────────────
@@ -216,13 +272,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setCart((prev) => {
         const item = prev.find((i) => i.product.id === productId);
         if (item?.apiCartItemId) {
-          apiRemoveCartItemAction(item.apiCartItemId).catch(() => {});
+          apiRemoveCartItemAction(item.apiCartItemId).then(synced).catch(() => {});
         }
         return prev.filter((i) => i.product.id !== productId);
       });
       showToast("Item removed from cart");
     },
-    [showToast]
+    [showToast, synced]
   );
 
   // ─── Update quantity ──────────────────────────────────────────────────────
@@ -236,18 +292,19 @@ export function CartProvider({ children }: { children: ReactNode }) {
         const updated = prev.map((item) => {
           if (item.product.id !== productId) return item;
           if (item.apiCartItemId) {
-            apiUpdateCartItemAction(item.apiCartItemId, quantity).catch(() => {});
+            apiUpdateCartItemAction(item.apiCartItemId, quantity).then(synced).catch(() => {});
           }
           return { ...item, quantity };
         });
         return updated;
       });
     },
-    [removeFromCart]
+    [removeFromCart, synced]
   );
 
   const clearCart = useCallback(() => {
     setCart([]);
+    setTotals(null);
     try {
       localStorage.removeItem(LOCAL_KEY);
     } catch {}
@@ -269,6 +326,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         clearCart,
         totalItems,
         subtotal,
+        totals,
         isCartOpen,
         setIsCartOpen,
         quickViewProduct,

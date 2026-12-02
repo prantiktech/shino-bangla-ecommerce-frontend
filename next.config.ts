@@ -110,6 +110,15 @@ const nextConfig: NextConfig = {
   // and lucide-react / date-fns barrel imports are optimized by default, so no
   // experimental flags are needed. The packages previously listed here
   // (radix-ui, swiper, react-quill-new) are not dependencies of this project.
+
+  experimental: {
+    serverActions: {
+      // Back-office image uploads go through a Server Action (uploadAdminMediaAction).
+      // The default 1 MB limit refused most photos; the API accepts up to 5 MB, and the
+      // extra room covers the multipart boundaries and headers.
+      bodySizeLimit: "6mb",
+    },
+  },
 };
 
 export default nextConfig;

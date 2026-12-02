@@ -249,7 +249,7 @@ export function ShippingManagement({
       <PageHeader
         icon={Truck}
         title="Shipping zones"
-        description="Delivery charges and times by area. Checkout picks the zone matching the customer's district."
+        description="Delivery charges and times by area. Checkout picks the zone matching the customer's district. Heavy items can have their own charge per zone: set it on the product, under Price & stock."
         actions={<Button icon={Plus} onClick={openCreate}>New zone</Button>}
       />
       <NoticeBanner notice={notice ?? (initialError ? { type: "error", message: initialError } : null)} onClose={clear} />

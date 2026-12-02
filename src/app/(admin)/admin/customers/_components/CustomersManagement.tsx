@@ -1,10 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
-import { BadgeCheck, Eye, Mail, MapPin, Phone, ShoppingBag, Trash2, Users } from "lucide-react";
+import { BadgeCheck, Eye, Mail, MapPin, Phone, ShoppingBag, Users } from "lucide-react";
 import {
   AdminCustomer,
-  deleteAdminCustomerAction,
   getAdminCustomerAction,
   getAdminCustomersAction,
   updateAdminCustomerAction,
@@ -38,6 +37,7 @@ import {
   useNotice,
 } from "@/app/(admin)/components/ui";
 import { formatDate, formatDateTime, formatTaka } from "@/app/(admin)/components/format";
+import { useCan } from "@/app/(admin)/components/permissions";
 
 interface OrderRow {
   id: number;
@@ -65,8 +65,9 @@ export function CustomersManagement({ initial, initialError }: { initial: Pagina
   const [isActive, setIsActive] = useState(true);
   const [saving, setSaving] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<AdminCustomer | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [blocking, setBlocking] = useState<AdminCustomer | null>(null);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
+  const canUpdate = useCan()("customers.update");
 
   const load = async (opts: { q?: string; active?: string; hasOrders?: string; page?: number; perPage?: number } = {}) => {
     setLoading(true);
@@ -119,18 +120,24 @@ export function CustomersManagement({ initial, initialError }: { initial: Pagina
     success(`${res.data.name} updated.`);
   };
 
-  const remove = async () => {
-    if (!deleting) return;
-    setDeleteBusy(true);
-    const res = await deleteAdminCustomerAction(deleting.id);
-    setDeleteBusy(false);
-    if (!res.success) error(res.error.message);
-    else {
-      success(`${deleting.name} deleted.`);
-      if (selected?.id === deleting.id) setSelected(null);
-      load();
+  /** Block (`active` false) or unblock a customer straight from the list. */
+  const setAccess = async (c: AdminCustomer, active: boolean) => {
+    setTogglingId(c.id);
+    const res = await updateAdminCustomerAction(c.id, { is_active: active });
+    setTogglingId(null);
+    if (!res.success) return error(res.error.message);
+    setList((l) => ({ ...l, data: l.data.map((x) => (x.id === res.data.id ? { ...x, ...res.data } : x)) }));
+    if (selected?.id === res.data.id) {
+      setSelected({ ...selected, ...res.data });
+      setIsActive(res.data.is_active);
     }
-    setDeleting(null);
+    success(active ? `${res.data.name} unblocked.` : `${res.data.name} blocked.`);
+  };
+
+  const confirmBlock = async () => {
+    if (!blocking) return;
+    await setAccess(blocking, false);
+    setBlocking(null);
   };
 
   const dirty = selected && (name.trim() !== selected.name || isActive !== selected.is_active);
@@ -162,7 +169,7 @@ export function CustomersManagement({ initial, initialError }: { initial: Pagina
         >
           <option value="">All accounts</option>
           <option value="1">Active</option>
-          <option value="0">Deactivated</option>
+          <option value="0">Blocked</option>
         </Select>
         <Select
           value={hasOrders}
@@ -225,12 +232,18 @@ export function CustomersManagement({ initial, initialError }: { initial: Pagina
                 <td className={`${td} text-right tabular-nums font-semibold text-slate-900`}>{formatTaka(c.spent ?? 0)}</td>
                 <td className={`${td} text-xs`}>{c.last_login_at ? formatDateTime(c.last_login_at) : "Never"}</td>
                 <td className={td}>
-                  <Badge tone={c.is_active ? "green" : "red"}>{c.is_active ? "Active" : "Deactivated"}</Badge>
+                  <Badge tone={c.is_active ? "green" : "red"}>{c.is_active ? "Active" : "Blocked"}</Badge>
                 </td>
                 <td className={`${td} text-right`}>
-                  <span className="inline-flex gap-1">
+                  <span className="inline-flex items-center gap-2">
                     <IconButton label="View customer" icon={Eye} tone="primary" onClick={() => open(c)} />
-                    <IconButton label="Delete customer" icon={Trash2} tone="danger" onClick={() => setDeleting(c)} />
+                    <span title={c.is_active ? "Block customer" : "Unblock customer"}>
+                      <Toggle
+                        checked={c.is_active}
+                        disabled={!canUpdate || togglingId === c.id}
+                        onChange={(next) => (next ? void setAccess(c, true) : setBlocking(c))}
+                      />
+                    </span>
                   </span>
                 </td>
               </tr>
@@ -262,14 +275,6 @@ export function CustomersManagement({ initial, initialError }: { initial: Pagina
         size="lg"
         footer={
           <>
-            <Button
-              variant="ghost"
-              icon={Trash2}
-              className="sm:mr-auto text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-              onClick={() => selected && setDeleting(selected)}
-            >
-              Delete
-            </Button>
             <Button variant="secondary" onClick={() => setSelected(null)}>
               Close
             </Button>
@@ -322,7 +327,7 @@ export function CustomersManagement({ initial, initialError }: { initial: Pagina
                 checked={isActive}
                 onChange={setIsActive}
                 label="Account active"
-                description="Deactivated customers cannot sign in or order."
+                description="Blocked customers cannot sign in or order, not even with Buy Now."
               />
             </div>
 
@@ -391,18 +396,18 @@ export function CustomersManagement({ initial, initialError }: { initial: Pagina
       </Modal>
 
       <ConfirmDialog
-        open={!!deleting}
-        title="Delete customer?"
+        open={!!blocking}
+        title="Block customer?"
         message={
           <>
-            <strong className="text-slate-900">{deleting?.name}</strong> and their saved addresses will be removed. Their past orders stay on
-            record. To block them temporarily, deactivate the account instead.
+            <strong className="text-slate-900">{blocking?.name}</strong> will be signed out and won&apos;t be able to sign in or place
+            orders, not even with Buy Now using their number. You can unblock them at any time.
           </>
         }
-        confirmLabel="Delete customer"
-        loading={deleteBusy}
-        onConfirm={remove}
-        onClose={() => setDeleting(null)}
+        confirmLabel="Block customer"
+        loading={!!blocking && togglingId === blocking.id}
+        onConfirm={confirmBlock}
+        onClose={() => setBlocking(null)}
       />
     </div>
   );

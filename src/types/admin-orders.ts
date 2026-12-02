@@ -26,7 +26,14 @@ export type PaymentStatus =
 
 export type PaymentMethod = "cod" | "bank_transfer" | "sslcommerz";
 
-export type OrderSource = "cart" | "buy_now";
+/** `staff` = placed by staff from the admin panel (Create Order); `placed_by` says who. */
+export type OrderSource = "cart" | "buy_now" | "staff";
+
+/** The staff member who placed an order for the customer; null when the customer ordered themselves. */
+export type OrderPlacedBy = { id: number; name: string } | null;
+
+/** The last staff member who changed the order's status or payment; null until one has. */
+export type OrderHandledBy = { id: number; name: string; at: string } | null;
 
 export type CourierKey = "steadfast" | "pathao" | "redx";
 
@@ -69,6 +76,21 @@ export interface OrderAddress {
   division_id: number | null;
 }
 
+/** PATCH /admin/orders/{id}/address: the receiver and the whole address, sent in full. */
+export interface OrderAddressUpdate {
+  name: string;
+  phone: string;
+  address: {
+    line1: string;
+    line2: string | null;
+    area: string | null;
+    district_id: number;
+    postcode: string | null;
+  };
+  /** Keep the current delivery charge even if the new district is in another zone. */
+  keep_delivery_charge?: boolean;
+}
+
 export interface AdminOrderRow {
   id: number;
   number: string;
@@ -76,6 +98,8 @@ export interface AdminOrderRow {
   payment_status: PaymentStatus;
   payment_method: PaymentMethod;
   source: OrderSource;
+  placed_by?: OrderPlacedBy;
+  handled_by?: OrderHandledBy;
   customer: { id: number | null; is_guest: boolean; name: string; phone: string };
   district: string | null;
   item_count: number;
@@ -123,6 +147,8 @@ export interface AdminOrderDetail {
   payment_method: PaymentMethod;
   payment_method_label: string;
   source: OrderSource;
+  placed_by?: OrderPlacedBy;
+  handled_by?: OrderHandledBy;
   customer: {
     id: number | null;
     is_guest: boolean;
@@ -134,7 +160,15 @@ export interface AdminOrderDetail {
   };
   shipping_address: OrderAddress | null;
   billing_address: OrderAddress | null;
-  delivery: { zone_id: number | null; zone: string | null; days_min: number | null; days_max: number | null; weight_grams: number | null } | null;
+  delivery: {
+    zone_id: number | null;
+    zone: string | null;
+    days_min: number | null;
+    days_max: number | null;
+    weight_grams: number | null;
+    /** True when changing the address leaves the delivery charge as it is: booked with a courier, shipped or over, or paid. */
+    charge_locked?: boolean;
+  } | null;
   items: AdminOrderItem[];
   totals: {
     subtotal: number;
@@ -162,6 +196,97 @@ export interface AdminOrderDetail {
   delivered_at: string | null;
   cancelled_at: string | null;
   history: { from: OrderStatus | null; to: OrderStatus; note: string | null; by: string | null; at: string }[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Create Order (staff place an order for a customer)                  */
+/* ------------------------------------------------------------------ */
+
+/** GET /admin/orders/variants — a product option that can be ordered, at today's price. */
+export interface OrderableVariant {
+  variant_id: number;
+  product_id: number;
+  name: string;
+  label: string | null;
+  sku: string;
+  image: string | null;
+  price: number;
+  compare_at: number | null;
+  stock: number;
+  min_order_qty: number;
+  max_order_qty: number | null;
+}
+
+export interface StaffOrderItemInput {
+  variant_id: number;
+  quantity: number;
+}
+
+export interface StaffOrderQuoteInput {
+  items: StaffOrderItemInput[];
+  phone?: string;
+  email?: string;
+  district_id?: number | null;
+  coupon_code?: string;
+  /** Poisha; replaces the zone's delivery charge (0 = free). */
+  shipping_charge?: number | null;
+}
+
+export interface StaffOrderQuoteItem {
+  variant_id: number;
+  product_id: number | null;
+  name: string;
+  slug: string | null;
+  label: string | null;
+  sku: string;
+  quantity: number;
+  unit_price: number;
+  compare_at: number | null;
+  discount: number;
+  vat_rate_bp: number;
+  vat: number;
+  line_total: number;
+  image: string | null;
+  stock: number;
+  min_order_qty: number;
+  max_order_qty: number | null;
+}
+
+/** POST /admin/orders/quote */
+export interface StaffOrderQuote {
+  items: StaffOrderQuoteItem[];
+  coupon: { code: string; discount: number } | null;
+  coupon_error: string | null;
+  shipping: {
+    zone_id: number | null;
+    zone_name: string | null;
+    charge: number;
+    free_applied: boolean;
+    delivery_days_min: number | null;
+    delivery_days_max: number | null;
+    overridden?: boolean;
+  } | null;
+  totals: { subtotal: number; discount: number; vat: number; shipping: number; grand_total: number };
+  weight_grams: number;
+  payment_methods: { method: PaymentMethod; label: string; is_online: boolean; instructions: string | null }[];
+  /** The registered customer the phone (or email) belongs to; null = guest order. */
+  customer: { id: number; name: string; phone: string | null; email: string | null; is_active: boolean } | null;
+}
+
+/** POST /admin/orders */
+export interface StaffOrderPayload {
+  items: StaffOrderItemInput[];
+  name: string;
+  phone: string;
+  email?: string;
+  address: { line1: string; line2?: string; area?: string; district_id: number | null; postcode?: string };
+  coupon_code?: string;
+  shipping_charge?: number | null;
+  payment_method: "cod" | "bank_transfer";
+  payment_status?: "unpaid" | "paid" | "partially_paid";
+  /** Poisha received so far; only with partially_paid. */
+  amount?: number;
+  note?: string;
 }
 
 export interface OrdersSummary {
@@ -345,19 +470,29 @@ export interface BusinessApplicationDocument {
   url: string;
 }
 
+/**
+ * A B2B request (quotation) from the storefront's B2B Request form. Requests sent before
+ * 2026-11-30 came from the old wholesale form and also carry type, licence, address and NID files;
+ * new ones leave those null.
+ */
 export interface BusinessApplication {
   id: number;
   status: BusinessApplicationStatus;
   business: {
-    name: string;
-    type: string;
-    type_label: string;
-    trade_license_number: string;
+    /** Company; null when the buyer left it empty. */
+    name: string | null;
+    type: string | null;
+    type_label: string | null;
+    trade_license_number: string | null;
     bin_tin: string | null;
-    address: string;
+    address: string | null;
     district_id: number | null;
     district: string | null;
+    /** Interested products. */
     interested_in: string | null;
+    brand_id: number | null;
+    /** Preferred brand's name; null = any suitable brand. */
+    brand_preference: string | null;
   };
   contact: {
     name: string;
@@ -366,6 +501,10 @@ export interface BusinessApplication {
     email: string | null;
     alternate_phone: string | null;
   };
+  /** In the list. */
+  products_count?: number;
+  /** Picked from the shop (detail only). `slug` is null once the product is deleted; `name` is as it was when requested. */
+  products?: { id: number | null; name: string; slug: string | null }[];
   message: string | null;
   documents_count?: number;
   documents?: BusinessApplicationDocument[];
@@ -380,39 +519,63 @@ export interface BusinessApplication {
 /* Incomplete orders (abandoned carts & buy-now drafts)               */
 /* ------------------------------------------------------------------ */
 
-export type IncompleteOrderStatus = "incomplete" | "recovered" | "dismissed";
+/** `converted` is set by the order being placed (by the customer, or staff via Complete order). */
+export type IncompleteOrderStatus = "open" | "contacted" | "converted";
 
 export interface IncompleteOrderItem {
-  variant_id: number;
   product_id: number | null;
-  name: string;
-  label: string | null;
-  sku: string | null;
+  variant_id: number | null;
+  product_name: string;
+  variant_label: string | null;
+  sku: string;
   image_url: string | null;
   quantity: number;
   unit_price: number;
   line_total: number;
 }
 
+export interface IncompleteOrderAddress {
+  line1: string | null;
+  line2: string | null;
+  area: string | null;
+  district_id: number | null;
+  district?: string | null;
+  postcode: string | null;
+}
+
+/** GET /admin/incomplete-orders(/{id}). Money in poisha. */
 export interface IncompleteOrder {
   id: number;
-  source: OrderSource;
   status: IncompleteOrderStatus;
-  contact: {
-    name: string | null;
-    phone: string | null;
-    email: string | null;
-    address: string | null;
-  };
-  items: IncompleteOrderItem[];
-  item_count: number;
-  subtotal: number;
+  source: OrderSource;
+  is_logged_in: boolean;
+  /** Who to call: what they typed, else their account's details. */
+  contact: { name: string | null; phone: string | null; email: string | null };
+  /** The account (null for a visitor). */
+  customer?: { id: number; name: string; phone: string | null; email: string | null; is_active: boolean; deleted: boolean } | null;
+  address: IncompleteOrderAddress;
+  /** The customer's own note. */
   note: string | null;
-  staff_note: string | null;
-  recovered_order: {
-    id: number;
-    number: string;
-  } | null;
-  last_activity_at: string;
+  items: IncompleteOrderItem[];
+  items_count: number;
+  subtotal: number;
+  /** Staff's internal note. */
+  admin_note: string | null;
+  contacted_by: { id: number; name: string } | null;
+  contacted_at: string | null;
+  order: { id: number; number: string } | null;
+  converted_at: string | null;
   created_at: string;
+  last_activity_at: string;
+}
+
+/** PATCH /admin/incomplete-orders/{id}: every field optional; null clears one. */
+export interface IncompleteOrderUpdate {
+  status?: "open" | "contacted";
+  admin_note?: string | null;
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: Partial<Omit<IncompleteOrderAddress, "district">>;
+  note?: string | null;
 }

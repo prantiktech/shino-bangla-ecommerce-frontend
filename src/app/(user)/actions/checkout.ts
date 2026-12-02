@@ -26,6 +26,10 @@ export interface CheckoutQuoteShipping {
   zone_name: string;
   charge: number;
   free_applied: boolean;
+  /** The zone's normal charge for the rest of the cart (0 when waived by "free above"). */
+  standard_charge?: number;
+  /** Products with their own delivery charge in this zone (heavy items). */
+  product_charges?: { product_id: number; name: string; quantity: number; charge: number }[];
   delivery_days_min: number;
   delivery_days_max: number;
 }
@@ -66,6 +70,10 @@ export interface CheckoutAddressPayload {
 }
 
 export interface PlaceOrderPayload {
+  /** A visitor (not signed in) must send their name and mobile number; email is optional. */
+  name?: string;
+  phone?: string;
+  email?: string;
   address_id?: number;
   billing_address_id?: number;
   address?: CheckoutAddressPayload;
@@ -265,6 +273,7 @@ export async function getCheckoutQuoteAction(params: {
       error: {
         message: !res.success ? (res.error?.message || "Failed to calculate checkout quote") : "Failed to calculate checkout quote",
         code: "CHECKOUT_QUOTE_FAILED",
+        status: !res.success ? res.error?.status : undefined,
       },
     };
   } catch (error) {
@@ -282,19 +291,19 @@ export async function placeOrderAction(payload: PlaceOrderPayload): Promise<Acti
     const guestCartToken =
       cookieStore.get("cart_token")?.value ||
       cookieStore.get("shino_cart_token")?.value;
+    const signedIn = Boolean(cookieStore.get("customer_token")?.value || cookieStore.get("token")?.value);
 
-    // 1. If guest cart token exists in cookie, claim it into the authenticated user
-    if (guestCartToken) {
-      try {
-        await serverPost("CLAIM_CART", undefined, {
-          headers: {
-            "X-Cart-Token": guestCartToken,
-          },
-        });
+    // 1. A signed-in shopper with a visitor cart: fold it into their own. A visitor checks out
+    // that cart itself (sent as X-Cart-Token), so its cookie must stay until the order is placed.
+    if (signedIn && guestCartToken) {
+      const claimed = await serverPost("CLAIM_CART", undefined, {
+        headers: {
+          "X-Cart-Token": guestCartToken,
+        },
+      });
+      if (claimed.success) {
         cookieStore.delete("cart_token");
         cookieStore.delete("shino_cart_token");
-      } catch {
-        // ignore
       }
     }
 
@@ -303,7 +312,8 @@ export async function placeOrderAction(payload: PlaceOrderPayload): Promise<Acti
     const cartData = cartRes.success ? (cartRes.data?.data || cartRes.data) : null;
     const hasItems = cartData && Array.isArray(cartData.items) && cartData.items.length > 0;
 
-    if (!hasItems && payload.items && payload.items.length > 0) {
+    // (Signed in only: a visitor's re-added items would land in a new cart whose token is lost.)
+    if (signedIn && !hasItems && payload.items && payload.items.length > 0) {
       for (const item of payload.items) {
         if (item.variant_id && item.quantity > 0) {
           await serverPost("ADD_CART_ITEM", {
@@ -417,6 +427,7 @@ export async function buyNowQuoteAction(
       error: {
         message: !res.success ? (res.error?.message || "Failed to get Buy Now quote") : "Failed quote",
         code: "BUY_NOW_QUOTE_FAILED",
+        status: !res.success ? res.error?.status : undefined,
       },
     };
   } catch (error) {
@@ -578,5 +589,40 @@ export async function saveIncompleteOrderAction(
     };
   } catch (error) {
     return handleActionError(error);
+  }
+}
+
+/**
+ * The district whose delivery charge the cart drawer shows before the shopper has chosen one:
+ * the first district of the Inside Dhaka zone (type `inside_city`), else Dhaka. null when it
+ * cannot be found; the cart then shows the default zone's charge.
+ */
+export async function getDefaultDeliveryDistrictAction(): Promise<number | null> {
+  type Named = { id: number; name: string; type?: string; districts?: string[] };
+  const list = (res: ActionResponse<unknown>): Named[] => {
+    if (!res.success || !res.data) return [];
+    const body = res.data as { data?: unknown };
+    const rows = Array.isArray(body.data) ? body.data : Array.isArray(res.data) ? res.data : [];
+    return rows as Named[];
+  };
+
+  try {
+    const zones = list(await serverGet("GET_SHIPPING_ZONES"));
+    const inside = zones.find((z) => z.type === "inside_city") ?? zones.find((z) => /dhaka/i.test(z.name ?? ""));
+    const wanted = String(inside?.districts?.[0] ?? "Dhaka").toLowerCase();
+
+    // Try the division of the same name first (Dhaka district is in Dhaka division), then the rest.
+    const divisions = list(await serverGet("GET_LOCATIONS"));
+    const ordered = [...divisions].sort((a, b) =>
+      String(a.name).toLowerCase() === wanted ? -1 : String(b.name).toLowerCase() === wanted ? 1 : 0,
+    );
+    for (const division of ordered) {
+      const districts = list(await serverGet("GET_LOCATIONS", { params: { parent_id: division.id } }));
+      const match = districts.find((d) => String(d.name).toLowerCase() === wanted);
+      if (match) return Number(match.id);
+    }
+    return null;
+  } catch {
+    return null;
   }
 }

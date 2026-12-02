@@ -13,21 +13,18 @@ import { Button } from "@/components/ui/button";
 import { formatPrice } from "@/lib/utils";
 import { useCart } from "@/context/CartContext";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/context/AuthContext";
 import confetti from "canvas-confetti";
 
 export const CartDrawer: React.FC = () => {
   const router = useRouter();
-  const { isAuthenticated } = useAuth();
-  const { cart, isCartOpen, setIsCartOpen, removeFromCart, updateQuantity, subtotal, totalItems } = useCart();
+  const { cart, isCartOpen, setIsCartOpen, removeFromCart, updateQuantity, subtotal, totalItems, totals } = useCart();
+  // The server's figures, once they match what the drawer lists (a quantity change may still be on its way).
+  const live = totals && Math.abs(totals.subtotal - subtotal) < 0.01 ? totals : null;
 
+  // Visitors check out as guests too (sign-in is offered on the checkout page).
   const handleCheckout = () => {
     setIsCartOpen(false);
-    if (!isAuthenticated) {
-      router.push("/login?redirect=/checkout");
-    } else {
-      router.push("/checkout");
-    }
+    router.push("/checkout");
   };
 
   return (
@@ -131,13 +128,26 @@ export const CartDrawer: React.FC = () => {
                 <span>Subtotal</span>
                 <span className="font-semibold text-gray-900">{formatPrice(subtotal)}</span>
               </div>
+              {live && live.vat > 0 && (
+                <div className="flex justify-between">
+                  <span>VAT</span>
+                  <span className="font-semibold text-gray-900">{formatPrice(live.vat)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
-                <span>Estimated Delivery</span>
-                <span className="text-green-600 font-medium">Free</span>
+                <span>Delivery{live?.zoneName ? ` (${live.zoneName})` : ""}</span>
+                {!live ? (
+                  <span className="text-gray-400">Calculating…</span>
+                ) : live.delivery === 0 ? (
+                  <span className="text-green-600 font-medium">Free</span>
+                ) : (
+                  <span className="font-semibold text-gray-900">{formatPrice(live.delivery)}</span>
+                )}
               </div>
+              <p className="text-[11px] text-gray-400">Final delivery charge depends on your address at checkout.</p>
               <div className="flex justify-between text-sm font-bold text-gray-900 pt-2 border-t border-gray-200">
                 <span>Total Amount</span>
-                <span className="text-base text-primary">{formatPrice(subtotal)}</span>
+                <span className="text-base text-primary">{formatPrice(live ? live.total : subtotal)}</span>
               </div>
             </div>
 

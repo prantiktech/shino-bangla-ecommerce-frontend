@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import confetti from "canvas-confetti";
 import { useAuth } from "@/context/AuthContext";
-import { formatPoisha, takaToPoisha, poishaToTaka } from "@/lib/utils/money";
+import { formatPoisha, takaToPoisha, poishaToTaka, formatTakaAmount } from "@/lib/utils/money";
 import { ImageLike, imageSrc } from "@/lib/utils/image";
 import {
   buyNowQuoteAction,
@@ -37,7 +37,8 @@ import {
   BuyNowPayload,
 } from "@/app/(user)/actions/checkout";
 import { getAddressesAction, Address } from "@/app/(user)/actions/addresses";
-import { getProductBySlugAction, ApiProductVariant } from "@/app/(user)/actions/products";
+import { getProductBySlugAction, ApiProductOption, ApiProductVariant } from "@/app/(user)/actions/products";
+import { OptionPickers } from "@/components/products/OptionPickers";
 import { getSettingsAction } from "@/app/(user)/actions/settings";
 import { PhoneCodeField, normaliseBdMobile } from "@/components/orders/PhoneCodeField";
 
@@ -54,6 +55,8 @@ export interface BuyNowModalProps {
   sku?: string | null;
   variants?: ApiProductVariant[];
   optionName?: string | null;
+  /** Several options (Color and Size): shown as one picker per option. */
+  options?: ApiProductOption[];
 }
 
 export function BuyNowModal({
@@ -69,15 +72,17 @@ export function BuyNowModal({
   sku,
   variants,
   optionName,
+  options,
 }: BuyNowModalProps) {
   const router = useRouter();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, sessionEnded } = useAuth();
 
   // State
   const [quantity, setQuantity] = useState(initialQuantity);
   const [activeVariantId, setActiveVariantId] = useState<number>(variantId || 0);
   const [resolvedVariants, setResolvedVariants] = useState<ApiProductVariant[]>(variants || []);
   const [resolvedOptionName, setResolvedOptionName] = useState<string | null>(optionName || null);
+  const [resolvedOptions, setResolvedOptions] = useState<ApiProductOption[]>(options || []);
   const [selectedVariant, setSelectedVariant] = useState<ApiProductVariant | null>(null);
   const [variantLoading, setVariantLoading] = useState(false);
 
@@ -135,6 +140,7 @@ export function BuyNowModal({
     if (variants && variants.length > 0) {
       setResolvedVariants(variants);
       if (optionName) setResolvedOptionName(optionName);
+      setResolvedOptions(options || []);
 
       const targetId = variantId && variantId > 0
         ? variantId
@@ -163,6 +169,7 @@ export function BuyNowModal({
             if (res.data.option?.name) {
               setResolvedOptionName(res.data.option.name);
             }
+            setResolvedOptions(res.data.options || []);
 
             const currentValid = apiVariants.some((v) => v.id === variantId);
             const chosen = currentValid
@@ -186,7 +193,7 @@ export function BuyNowModal({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, variantId, productSlug, variants, optionName, initialQuantity]);
+  }, [isOpen, variantId, productSlug, variants, optionName, options, initialQuantity]);
 
   // Load locations and user addresses
   useEffect(() => {
@@ -314,6 +321,9 @@ export function BuyNowModal({
             ) {
               setPaymentMethod(res.data.payment_methods[0].method);
             }
+          } else if (!res.success && res.error?.status === 401) {
+            onClose();
+            void sessionEnded();
           } else {
             setQuoteError(!res.success ? (res.error?.message || "Failed to calculate quote") : "Failed quote");
           }
@@ -467,6 +477,10 @@ export function BuyNowModal({
         } catch {
           // ignore
         }
+      } else if (!res.success && res.error?.status === 401) {
+        // Signed out meanwhile (login expired, or the shop blocked the account).
+        onClose();
+        await sessionEnded();
       } else {
         const codeError = !res.success ? res.error?.fields?.phone_code?.[0] : undefined;
         if (codeError) {
@@ -662,7 +676,7 @@ export function BuyNowModal({
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-slate-800 flex items-center gap-1.5">
                       <Tag className="w-3.5 h-3.5 text-primary" />
-                      <span>Choose {resolvedOptionName || "Variant"}:</span>
+                      <span>Choose {resolvedOptions.length > 1 ? "options" : resolvedOptionName || "Variant"}:</span>
                     </span>
                     {selectedVariant && (
                       <span className="text-[11px] font-semibold text-primary">
@@ -670,6 +684,18 @@ export function BuyNowModal({
                       </span>
                     )}
                   </div>
+                  {resolvedOptions.length > 1 ? (
+                    <OptionPickers
+                      size="sm"
+                      options={resolvedOptions}
+                      variants={resolvedVariants}
+                      selected={selectedVariant}
+                      onSelect={(v) => {
+                        setActiveVariantId(v.id);
+                        setSelectedVariant(v);
+                      }}
+                    />
+                  ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {resolvedVariants.map((v) => {
                       const isSelected = activeVariantId === v.id;
@@ -690,13 +716,14 @@ export function BuyNowModal({
                           <span>{v.label || v.value || `Variant #${v.id}`}</span>
                           {v.price && (
                             <span className={`text-[10px] ${isSelected ? "text-brand-100" : "text-slate-500"}`}>
-                              ৳{poishaToTaka(v.price).toFixed(0)}
+                              {formatTakaAmount(poishaToTaka(v.price))}
                             </span>
                           )}
                         </button>
                       );
                     })}
                   </div>
+                  )}
                 </div>
               )}
             </div>

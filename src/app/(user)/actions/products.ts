@@ -13,12 +13,22 @@ export interface ApiProductPrice {
   discount_percent?: number | null;
 }
 
+export interface ApiProductOption {
+  id: number;
+  name: string | null;
+  values: { value: string; label: string; image?: ImageLike | null }[];
+}
+
 export interface ApiProductVariant {
   id: number;
   sku: string;
   is_default: boolean;
+  /** The first option's value (single-option products). */
   value: string;
+  /** The whole combination: "Red / 6 mm". */
   label: string;
+  /** The variant's value of each option, in the order of `options`: ["red", "6mm"]. */
+  choices?: string[];
   image?: ImageLike;
   price: number; // integer poisha
   compare_at?: number | null;
@@ -53,6 +63,8 @@ export interface ApiProduct {
   tags?: string[];
   variants?: ApiProductVariant[];
   option?: { id: number; name: string };
+  /** Every option (Color, Size...) with the values on sale, for one picker per option. */
+  options?: ApiProductOption[];
   vat_rate_bp?: number;
   seo?: { title?: string; description?: string; keywords?: string | null };
 }

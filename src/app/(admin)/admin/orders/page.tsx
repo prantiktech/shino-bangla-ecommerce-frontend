@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getAdminOrdersAction, getAdminOrdersSummaryAction } from "@/app/(admin)/actions/orders";
+import { getLocationOptionsAction } from "@/app/(admin)/actions/shipping";
 import { ORDER_STATUSES } from "@/app/(admin)/components/order-meta";
 import type { OrderStatus } from "@/types/admin-orders";
 import { OrdersManagement } from "./_components/OrdersManagement";
@@ -77,7 +78,7 @@ export default async function AdminOrdersPage({
       : 25;
   const openOrderId = sp.order && /^\d+$/.test(sp.order) ? Number(sp.order) : null;
 
-  const [res, summary] = await Promise.all([
+  const [res, summary, locations] = await Promise.all([
     getAdminOrdersAction({
       status: filters.status || undefined,
       payment_status: filters.payment_status || undefined,
@@ -95,7 +96,14 @@ export default async function AdminOrdersPage({
       from: filters.from || undefined,
       to: filters.to || undefined,
     }),
+    // For the Create Order popup's district list (cached for a day).
+    getLocationOptionsAction(),
   ]);
+
+  const districts = locations
+    .filter((l) => l.type === "district")
+    .map((l) => ({ id: l.id, name: l.name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <OrdersManagement
@@ -113,6 +121,7 @@ export default async function AdminOrdersPage({
       initialPage={page}
       initialPerPage={perPage}
       openOrderId={openOrderId}
+      districts={districts}
     />
   );
 }

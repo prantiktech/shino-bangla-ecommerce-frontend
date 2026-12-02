@@ -21,6 +21,7 @@ function LoginForm() {
   const redirectTarget = safeRedirect(rawRedirect);
   const isCheckoutRedirect = redirectTarget === "/checkout";
   const resetDone = searchParams.get("reset") === "1";
+  const sessionExpired = searchParams.get("expired") === "1";
 
   const [form, setForm] = useState({ login: "", password: "" });
   const [loading, setLoading] = useState(false);
@@ -88,7 +89,15 @@ function LoginForm() {
       }
     >
       <div className="space-y-4">
-        {isCheckoutRedirect && (
+        {sessionExpired && (
+          <AuthAlert tone="info">
+            <span className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+              You&apos;ve been signed out. Please sign in again to continue.
+            </span>
+          </AuthAlert>
+        )}
+        {isCheckoutRedirect && !sessionExpired && (
           <AuthAlert tone="info">
             <span className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />

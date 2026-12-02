@@ -28,10 +28,11 @@ import { getProductReviewsAction, PublicReview } from "@/app/(user)/actions/revi
 import { recordProductViewAction, addToWishlistAction, removeFromWishlistAction } from "@/app/(user)/actions/wishlist";
 import { ProductCard } from "@/components/common/ProductCard";
 import { BuyNowModal } from "@/components/common/BuyNowModal";
+import { OptionPickers } from "@/components/products/OptionPickers";
 import { ReviewFormDialog } from "@/components/reviews/ReviewFormDialog";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
-import { poishaToTaka, formatVatRate } from "@/lib/utils/money";
+import { poishaToTaka, formatVatRate, formatTakaAmount } from "@/lib/utils/money";
 import { imageAlt, imageSrc } from "@/lib/utils/image";
 import { mapApiProductToProduct } from "@/lib/utils/product-mapper";
 import { Product } from "@/types";
@@ -397,18 +398,18 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
               <div className="bg-brand-50 border border-brand-100/90 rounded-2xl p-4 sm:p-5 flex flex-wrap items-baseline gap-3">
                 <div className="flex items-baseline gap-2">
                   <span className="text-2xl sm:text-3xl font-black text-primary">
-                    ৳ {currentPriceTaka.toFixed(2)}
+                    {formatTakaAmount(currentPriceTaka)}
                   </span>
                   {originalPriceTaka && originalPriceTaka > currentPriceTaka && (
                     <span className="text-sm sm:text-base text-gray-400 line-through font-semibold">
-                      ৳ {originalPriceTaka.toFixed(2)}
+                      {formatTakaAmount(originalPriceTaka)}
                     </span>
                   )}
                 </div>
 
                 {savingsTaka && (
                   <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 text-xs font-bold rounded-full">
-                    Save ৳{savingsTaka.toFixed(2)}
+                    Save {formatTakaAmount(savingsTaka)}
                   </span>
                 )}
 
@@ -426,8 +427,20 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
                 </p>
               )}
 
+              {/* Several options (Color and Size): one picker per option. */}
+              {(product.options?.length ?? 0) > 1 && variants.length > 1 && (
+                <div className="pt-2">
+                  <OptionPickers
+                    options={product.options ?? []}
+                    variants={variants}
+                    selected={selectedVariant}
+                    onSelect={handleSelectVariant}
+                  />
+                </div>
+              )}
+
               {/* Variant Selector (e.g. Weight: 1kg, 2kg, 5kg) */}
-              {variants.length > 1 && (
+              {(product.options?.length ?? 0) <= 1 && variants.length > 1 && (
                 <div className="space-y-2 pt-2">
                   <label className="text-xs font-bold text-gray-900 block">
                     Select {product.option?.name || "Option"}:
@@ -447,7 +460,7 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
                         >
                           {variant.label || variant.value}
                           <span className="ml-1.5 opacity-90 text-[11px]">
-                            - ৳{poishaToTaka(variant.price).toFixed(0)}
+                            - {formatTakaAmount(poishaToTaka(variant.price))}
                           </span>
                         </button>
                       );
@@ -600,7 +613,8 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
                 {product.description ? (
                   <div
                     dangerouslySetInnerHTML={{ __html: product.description }}
-                    className="leading-relaxed"
+                    // Pictures placed in the description fit the column on every screen.
+                    className="leading-relaxed [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_img]:my-3"
                   />
                 ) : (
                   <p>{product.short_description || "Detailed description coming soon."}</p>
@@ -816,6 +830,7 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
             sku={selectedVariant?.sku}
             variants={product.variants}
             optionName={product.option?.name}
+            options={product.options}
           />
         )}
       </div>

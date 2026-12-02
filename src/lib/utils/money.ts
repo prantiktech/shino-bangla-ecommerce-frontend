@@ -33,6 +33,19 @@ export function formatPoisha(poisha: number, includeDecimals = true): string {
 }
 
 /**
+ * Formats a taka amount for shoppers, with thousand separators.
+ * Whole amounts drop the paisa: 185000 -> "৳ 185,000", 99.5 -> "৳ 99.50"
+ */
+export function formatTakaAmount(taka: number): string {
+  const value = typeof taka === "number" && Number.isFinite(taka) ? taka : 0;
+  const decimals = Number.isInteger(Math.round(value * 100) / 100) ? 0 : 2;
+  return `৳ ${value.toLocaleString("en-BD", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/**
  * Formats integer VAT basis points to percentage
  * e.g. 1500 -> "15%"
  */

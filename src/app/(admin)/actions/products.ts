@@ -31,8 +31,16 @@ export interface AdminProductListItem {
   is_best_seller: boolean;
   brand: { id: number; name: string } | null;
   category: { id: number; name: string } | null;
+  /** How many "Also show in" categories the product has besides its main one. */
+  additional_categories_count?: number;
   image: MediaRef | null;
   updated_at: string;
+}
+
+export interface AdminProductOption {
+  option_type_id: number;
+  name: string | null;
+  values: { id?: number; value: string; unit?: string | null; label?: string; image?: MediaRef | null; image_id?: number | null }[];
 }
 
 export interface AdminVariant {
@@ -41,7 +49,10 @@ export interface AdminVariant {
   is_default?: boolean;
   value?: string | null;
   unit?: string | null;
+  /** The whole combination: "Red / 6 mm". */
   label?: string | null;
+  /** One value per option, in option order (several options: Color, Size...). */
+  values?: { option_type_id?: number; value: string; unit?: string | null }[];
   price: number;
   discount_price?: number | null;
   cost_price?: number | null;
@@ -65,6 +76,9 @@ export interface AdminProductDetail {
   category_id: number;
   brand: { id: number; name: string } | null;
   category: { id: number; name: string } | null;
+  /** "Also show in": more categories the product is listed under. VAT and the breadcrumb follow `category`. */
+  additional_category_ids?: number[];
+  additional_categories?: { id: number; name: string }[];
   short_description: string | null;
   description: string | null;
   specifications: { key: string; value: string }[];
@@ -73,12 +87,19 @@ export interface AdminProductDetail {
   is_trending: boolean;
   is_new_arrival: boolean;
   is_best_seller: boolean;
+  /** The product's own delivery charge per zone (heavy items), poisha. A zone not listed uses its normal rate. */
+  shipping_charges?: { zone_id: number; zone_name: string | null; charge: number }[];
+  /** true = the charge is multiplied by the quantity; false = charged once per order. */
+  shipping_charge_per_piece?: boolean;
   seo_title: string | null;
   seo_description: string | null;
   seo_keywords: string | null;
   tags: string[];
+  /** The first option (single-option products). */
   option_type_id: number | null;
   option_name: string | null;
+  /** Every option in order (up to 3), each with its values; first-option values may have a picture. */
+  options?: AdminProductOption[];
   variants: AdminVariant[];
   main_image: MediaRef | null;
   gallery: MediaRef[];
@@ -104,6 +125,7 @@ export interface AdminProductPayload {
   slug?: string | null;
   brand_id?: number | null;
   category_id?: number;
+  additional_category_ids?: number[];
   short_description?: string | null;
   description?: string | null;
   specifications?: { key: string; value: string }[] | null;
@@ -113,6 +135,9 @@ export interface AdminProductPayload {
   is_trending?: boolean;
   is_new_arrival?: boolean;
   is_best_seller?: boolean;
+  /** Replaces the whole set; [] removes them all; left out, they are kept. */
+  shipping_charges?: { zone_id: number; charge: number }[];
+  shipping_charge_per_piece?: boolean;
   seo_title?: string | null;
   seo_description?: string | null;
   seo_keywords?: string | null;
@@ -120,6 +145,8 @@ export interface AdminProductPayload {
   main_image_id?: number | null;
   gallery_image_ids?: number[];
   option_type_id?: number | null;
+  /** Several options at once (replaces option_type_id; variants then send `values`). */
+  options?: { option_type_id: number; values: { value: string; unit?: string | null; image_id?: number | null }[] }[];
   variants?: Omit<AdminVariant, "image" | "label" | "is_default">[];
 }
 

@@ -5,13 +5,13 @@ import { API_BASE_URL } from "@/lib/api/config";
 /**
  * POST /api/business-applications → POST {API}/business-applications
  *
- * The wholesale form carries up to five 4 MB files, above the 1 MB Server Action limit, so the
+ * The B2B Request form carries up to five 10 MB files, above the 1 MB Server Action limit, so the
  * multipart body is passed to the API as-is instead of going through a Server Action.
  * It is buffered (not streamed) so the API always gets a plain Content-Length request.
  */
 
-// Five files of 4 MB plus text fields and multipart overhead.
-const MAX_BODY_BYTES = 21 * 1024 * 1024;
+// Five files of 10 MB plus text fields and multipart overhead.
+const MAX_BODY_BYTES = 52 * 1024 * 1024;
 
 export async function POST(request: NextRequest) {
   const contentType = request.headers.get("content-type") || "";
@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
   const length = Number(request.headers.get("content-length") || 0);
   if (length > MAX_BODY_BYTES) {
     return NextResponse.json(
-      { message: "The files are too large. Each file must be 4 MB or smaller.", code: "PAYLOAD_TOO_LARGE" },
+      { message: "The files are too large. Each file must be 10 MB or smaller.", code: "PAYLOAD_TOO_LARGE" },
       { status: 413 }
     );
   }
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
   }
   if (payload.byteLength > MAX_BODY_BYTES) {
     return NextResponse.json(
-      { message: "The files are too large. Each file must be 4 MB or smaller.", code: "PAYLOAD_TOO_LARGE" },
+      { message: "The files are too large. Each file must be 10 MB or smaller.", code: "PAYLOAD_TOO_LARGE" },
       { status: 413 }
     );
   }

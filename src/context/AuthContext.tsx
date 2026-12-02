@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import type { User, LoginPayload } from "@/lib/api/types";
 import {
   loginAction,
@@ -30,11 +31,17 @@ interface AuthContextType {
   refreshUser: () => Promise<void>;
   /** Adopt a user whose session cookie a server action has already set (sign-up, OTP, Google). */
   setSessionUser: (user: User, token?: string | null) => void;
+  /**
+   * Call when the API answers 401 to a signed-in shopper (login expired, or the
+   * shop blocked the account): forgets the dead login and sends them to sign in.
+   */
+  sessionEnded: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -110,6 +117,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (t !== undefined) setToken(t);
   }, []);
 
+  const sessionEnded = useCallback(async () => {
+    // Ask the API first: it also clears the login if it is really dead.
+    const { user: u, token: t } = await getSessionUserAction().catch(() => ({ user: null, token: null }));
+    setUser(u);
+    setToken(t);
+    if (u) return;
+    const here = window.location.pathname + window.location.search;
+    router.push(`/login?expired=1&redirect=${encodeURIComponent(here)}`);
+  }, [router]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -122,6 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateName,
         refreshUser,
         setSessionUser,
+        sessionEnded,
       }}
     >
       {children}

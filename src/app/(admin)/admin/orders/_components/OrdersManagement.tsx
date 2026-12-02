@@ -9,6 +9,7 @@ import {
   CreditCard,
   Eye,
   PackageCheck,
+  Plus,
   ScanBarcode,
   ShoppingBag,
   Truck,
@@ -59,11 +60,13 @@ import {
   PAYMENT_STATUS_META,
   SHIPMENT_STATE_META,
   metaFor,
+  orderSourceLabel,
   timeAgo,
 } from "@/app/(admin)/components/order-meta";
 import { useCan } from "@/app/(admin)/components/permissions";
 import { cn } from "@/lib/utils";
 import { OrderDetailModal } from "./OrderDetailModal";
+import { CreateOrderModal, type DistrictOption } from "./CreateOrderModal";
 import {
   EMPTY_FILTERS,
   ORDER_DATE_PRESETS,
@@ -165,6 +168,7 @@ export function OrdersManagement({
   initialPage = 1,
   initialPerPage = 25,
   openOrderId,
+  districts = [],
 }: {
   initial: Paginated<AdminOrderRow>;
   initialError: string | null;
@@ -173,6 +177,7 @@ export function OrdersManagement({
   initialPage?: number;
   initialPerPage?: number;
   openOrderId: number | null;
+  districts?: DistrictOption[];
 }) {
   const can = useCan();
   const [list, setList] = useState(initial);
@@ -182,8 +187,9 @@ export function OrdersManagement({
   const [perPage, setPerPage] = useState(initialPerPage);
   const [loading, setLoading] = useState(false);
   const [viewing, setViewing] = useState<number | null>(openOrderId);
+  const [creating, setCreating] = useState(false);
   const [, setTick] = useState(0);
-  const { notice, error, clear } = useNotice();
+  const { notice, success, error, clear } = useNotice();
 
   // Keep relative "just now / X mins ago" labels ticking smoothly every 30s
   useEffect(() => {
@@ -252,7 +258,7 @@ export function OrdersManagement({
     async () => {
       await load(filters, page, perPage, true, true);
     },
-    { intervalMs: 60000, paused: viewing !== null }
+    { intervalMs: 60000, paused: viewing !== null || creating }
   );
 
   const update = (
@@ -312,6 +318,17 @@ export function OrdersManagement({
     void load(next, 1, perPage, true);
   };
 
+  /** "All orders by this phone" in the detail modal: drop the other filters and search the phone. */
+  const showPhoneOrders = (phone: string) => {
+    const next: OrderFilters = { ...EMPTY_FILTERS, q: phone };
+    setViewing(null);
+    clear();
+    setFilters(next);
+    setPage(1);
+    syncFiltersToUrl(next, 1, perPage);
+    void load(next, 1, perPage, true);
+  };
+
   /** Keep the list row in step with changes made in the detail modal. */
   const onChanged = (o: AdminOrderDetail) => {
     setList((l) => ({
@@ -323,6 +340,7 @@ export function OrdersManagement({
               status: o.status,
               payment_status: o.payment_status,
               shipment: o.shipment,
+              handled_by: o.handled_by ?? r.handled_by,
               grand_total: o.totals?.grand_total ?? r.grand_total,
               amount_paid: o.totals?.amount_paid ?? r.amount_paid,
               amount_due: o.totals?.amount_due ?? r.amount_due,
@@ -355,6 +373,11 @@ export function OrdersManagement({
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <AutoPollToggle controller={autoPoll} loading={loading} label="Live 1m" />
+            {can("orders.create") ? (
+              <Button icon={Plus} onClick={() => setCreating(true)}>
+                Create Order
+              </Button>
+            ) : null}
             {can("orders.fulfil") ? (
               <Link
                 href="/admin/shipments"
@@ -562,9 +585,10 @@ export function OrdersManagement({
           onChange={(e) => update({ source: e.target.value })}
           aria-label="Order source"
         >
-          <option value="">Cart and Buy Now</option>
+          <option value="">Any source</option>
           <option value="cart">Cart checkout</option>
           <option value="buy_now">Buy Now</option>
+          <option value="staff">Created by staff</option>
         </Select>
       </div>
 
@@ -595,6 +619,7 @@ export function OrdersManagement({
           <th className={th}>Total & Balance</th>
           <th className={th}>Fulfilment Stage</th>
           <th className={th}>Payment</th>
+          <th className={th}>Created / Handled</th>
           <th className={th}>Parcel / Courier</th>
           <th className={th}>Arrived</th>
           <th className={th}>Placed Date</th>
@@ -602,10 +627,10 @@ export function OrdersManagement({
         </THead>
         <TBody>
           {loading ? (
-            <LoadingRows cols={10} />
+            <LoadingRows cols={11} />
           ) : list.data.length === 0 ? (
             <tr>
-              <td colSpan={10}>
+              <td colSpan={11}>
                 <EmptyState
                   icon={ShoppingBag}
                   title="No orders found"
@@ -646,7 +671,7 @@ export function OrdersManagement({
                       #{o.number}
                     </span>
                     <span className="block font-sans text-[11px] font-normal text-slate-500">
-                      {o.source === "buy_now" ? "Express Buy Now" : "Cart Checkout"}
+                      {orderSourceLabel(o.source, "long")}
                     </span>
                   </td>
                   <td className={td}>
@@ -707,6 +732,22 @@ export function OrdersManagement({
                     <span className="block text-[11px] text-slate-500 mt-0.5">
                       {PAYMENT_METHOD_LABELS[o.payment_method] ?? o.payment_method}
                     </span>
+                  </td>
+                  {/* Who created the order (website or a staff member) and who last handled it */}
+                  <td className={`${td} whitespace-nowrap`}>
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Created</div>
+                    <div className={cn("text-xs font-semibold", o.placed_by ? "text-slate-800" : "text-slate-500")}>
+                      {o.placed_by ? o.placed_by.name : "Website"}
+                    </div>
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mt-1">Handled</div>
+                    {o.handled_by ? (
+                      <div className="text-xs font-semibold text-slate-800" title={formatDateTime(o.handled_by.at)}>
+                        {o.handled_by.name}
+                        <span className="block text-[10px] font-normal text-slate-400">{timeAgo(o.handled_by.at)}</span>
+                      </div>
+                    ) : (
+                      <div className="text-xs text-slate-400">—</div>
+                    )}
                   </td>
                   <td className={td}>
                     {o.shipment && parcel ? (
@@ -789,6 +830,21 @@ export function OrdersManagement({
         }}
       />
 
+      {creating && (
+        <CreateOrderModal
+          districts={districts}
+          onClose={() => setCreating(false)}
+          onCreated={(order) => {
+            setCreating(false);
+            success(`Order #${order.number} placed for ${order.customer.name}.`);
+            setPage(1);
+            syncFiltersToUrl(filters, 1, perPage);
+            void load(filters, 1, perPage, true);
+            setViewing(order.id);
+          }}
+        />
+      )}
+
       {viewing !== null && (
         <OrderDetailModal
           key={viewing}
@@ -806,6 +862,8 @@ export function OrdersManagement({
             }
           }}
           onChanged={onChanged}
+          onShowPhoneOrders={showPhoneOrders}
+          districts={districts}
         />
       )}
     </div>

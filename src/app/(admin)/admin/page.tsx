@@ -18,6 +18,7 @@ import { getProductsAction } from "@/app/(user)/actions/products";
 import { getCategoriesAction } from "@/app/(user)/actions/categories";
 import { getAdminDashboardAction } from "@/app/(admin)/actions/dashboard";
 import { poishaToTaka } from "@/lib/utils/money";
+import { formatTaka } from "@/app/(admin)/components/format";
 import { guardAdminPage } from "@/app/(admin)/session";
 import { AccessDenied } from "@/app/(admin)/components/AccessDenied";
 
@@ -147,7 +148,7 @@ export default async function AdminDashboardPage() {
           <div>
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Gross Sales</span>
             <div className="text-2xl font-black text-slate-900 mt-1">
-              ৳ {poishaToTaka(totalGrossRevenue).toFixed(2)}
+              {formatTaka(totalGrossRevenue)}
             </div>
             <span className="text-[11px] text-emerald-600 font-semibold mt-1 inline-flex items-center gap-1">
               <TrendingUp className="w-3.5 h-3.5" /> All-time Sales
@@ -328,7 +329,7 @@ export default async function AdminDashboardPage() {
                     <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-4 py-3 text-center text-slate-400 font-semibold tabular-nums">{idx + 1}</td>
                       <td className="px-5 py-3 font-semibold text-slate-900">{p.name}</td>
-                      <td className="px-5 py-3">৳ {poishaToTaka(p.price.min).toFixed(2)}</td>
+                      <td className="px-5 py-3">{formatTaka(p.price.min)}</td>
                       <td className="px-5 py-3">
                         {p.in_stock ? (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700">

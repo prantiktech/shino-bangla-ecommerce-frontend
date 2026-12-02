@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { getProductBySlugAction, getProductsAction, getRelatedProductsAction } from "@/app/(user)/actions/products";
 import { ProductDetailClient } from "./_components/ProductDetailClient";
 import { DeliveryInfo } from "@/components/products/DeliveryInfo";
-import { poishaToTaka } from "@/lib/utils/money";
+import { poishaToTaka, formatTakaAmount } from "@/lib/utils/money";
 import { imageSrc } from "@/lib/utils/image";
 
 interface PageProps {
@@ -27,7 +27,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const product = res.data;
   const title = `${product.name}`;
   const priceTaka = poishaToTaka(product.price.min);
-  const description = product.short_description || `Buy ${product.name} online for ৳${priceTaka.toFixed(2)}. 100% genuine products with fast delivery in Bangladesh.`;
+  const description = product.short_description || `Buy ${product.name} online for ${formatTakaAmount(priceTaka)}. 100% genuine products with fast delivery in Bangladesh.`;
   const imageUrl = imageSrc(product.image) || imageSrc(product.main_image) || `${baseUrl}/placeholder.svg`;
 
   return {

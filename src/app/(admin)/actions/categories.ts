@@ -27,6 +27,8 @@ export interface AdminCategoryResource {
   icon: CategoryImageResource | null;
   banner: CategoryImageResource | null;
   products_count: number;
+  /** Products whose main category is elsewhere but which are also shown here. */
+  linked_products_count?: number;
   created_at?: string;
   updated_at?: string;
   children?: AdminCategoryResource[];

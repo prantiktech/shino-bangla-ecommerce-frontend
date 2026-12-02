@@ -8,7 +8,7 @@ import type { OrderTracking } from "@/app/(user)/actions/orders";
 import { Truck, Search, CheckCircle2, Clock, PackageCheck, MapPin, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { trackOrderAction } from "@/app/(user)/actions/orders";
-import { poishaToTaka } from "@/lib/utils/money";
+import { formatPoisha } from "@/lib/utils/money";
 
 interface TrackingData {
   /** The API sends `number`; `order_number` is kept for older responses. */
@@ -156,7 +156,7 @@ export default function TrackOrderPage() {
                         {item.name} <span className="text-gray-400">× {item.quantity}</span>
                       </span>
                       <span className="font-mono text-gray-900">
-                        ৳ {poishaToTaka(item.line_total ?? item.unit_price * item.quantity).toFixed(2)}
+                        {formatPoisha(item.line_total ?? item.unit_price * item.quantity)}
                       </span>
                     </div>
                   ))}
