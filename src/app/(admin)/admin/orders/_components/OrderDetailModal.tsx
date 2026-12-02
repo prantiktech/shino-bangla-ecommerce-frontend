@@ -21,6 +21,7 @@ import {
   Package,
   PackageCheck,
   PauseCircle,
+  Pencil,
   Phone,
   RefreshCw,
   RotateCcw,
@@ -72,6 +73,8 @@ import { cn } from "@/lib/utils";
 import { AdminInvoiceButton, OrderRefundsPanel } from "./OrderRefundsPanel";
 import { ShipmentCard, ShipWithCourierDialog } from "./ShipmentPanel";
 import { OrderFraudPanel } from "./OrderFraudPanel";
+import { DeliveryAddressEditor } from "./DeliveryAddressEditor";
+import type { DistrictOption } from "./CreateOrderModal";
 
 type ModalTab = "overview" | "financials" | "timeline" | "fraud";
 
@@ -198,6 +201,7 @@ export function OrderDetailModal({
   onClose,
   onChanged,
   onShowPhoneOrders,
+  districts = [],
 }: {
   orderId: number;
   onClose: () => void;
@@ -205,6 +209,8 @@ export function OrderDetailModal({
   onChanged: (order: AdminOrderDetail) => void;
   /** Closes the modal and filters the order list down to this phone number. */
   onShowPhoneOrders: (phone: string) => void;
+  /** Districts for the delivery address editor. */
+  districts?: DistrictOption[];
 }) {
   const can = useCan();
   const [order, setOrder] = useState<AdminOrderDetail | null>(null);
@@ -227,6 +233,7 @@ export function OrderDetailModal({
   const [partialNote, setPartialNote] = useState("");
   const [paidNoteOpen, setPaidNoteOpen] = useState(false);
   const [paidNote, setPaidNote] = useState("");
+  const [editingAddress, setEditingAddress] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -1496,34 +1503,63 @@ export function OrderDetailModal({
                         <h3 className="font-bold text-slate-900 flex items-center gap-1.5">
                           <MapPin className="w-4 h-4 text-[#FF5B00]" /> Delivery Address
                         </h3>
-                        {order.shipping_address && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              copyText(
-                                "addr",
-                                formatAddressLines(order.shipping_address)
-                              )
-                            }
-                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
-                            title="Copy full address"
-                          >
-                            {copiedKey === "addr" ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                <span className="text-emerald-600">Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Copy</span>
-                              </>
+                        {!editingAddress && (
+                          <div className="flex items-center gap-3">
+                            {can("orders.update") && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOk(null);
+                                  setEditingAddress(true);
+                                }}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                                title="Edit delivery address"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                              </button>
                             )}
-                          </button>
+                            {order.shipping_address && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyText(
+                                    "addr",
+                                    formatAddressLines(order.shipping_address)
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                                title="Copy full address"
+                              >
+                                {copiedKey === "addr" ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span className="text-emerald-600">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3.5 h-3.5" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
 
-                      {order.shipping_address ? (
+                      {editingAddress ? (
+                        <DeliveryAddressEditor
+                          order={order}
+                          districts={districts}
+                          onCancel={() => setEditingAddress(false)}
+                          onSaved={async (updated, message) => {
+                            const full = await ensureFull(order.id, updated);
+                            setEditingAddress(false);
+                            if (full) apply(full, message);
+                          }}
+                        />
+                      ) : order.shipping_address ? (
                         <div className="space-y-1 text-xs text-slate-600 bg-slate-50 rounded-xl p-3">
                           <p className="font-bold text-slate-900 text-sm">
                             {order.shipping_address.name}

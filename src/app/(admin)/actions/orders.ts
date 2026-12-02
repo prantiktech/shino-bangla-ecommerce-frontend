@@ -5,6 +5,7 @@ import type {
   AdminOrderDetail,
   AdminOrderRow,
   OrderableVariant,
+  OrderAddressUpdate,
   OrdersSummary,
   ShipmentBookingPayload,
   ShipmentScanPayload,
@@ -63,6 +64,18 @@ export async function updateAdminOrderStatusAction(id: number | string, status: 
   return adminRequest<AdminOrderDetail>("POST", "UPDATE_ADMIN_ORDER_STATUS", "Failed to update the order status", {
     pathParams: { id },
     body: { status, note: note?.trim() || null },
+  });
+}
+
+/**
+ * PATCH /admin/orders/{id}/address — change the receiver's name, phone and delivery address.
+ * A district in another zone recalculates the delivery charge unless `keep_delivery_charge`
+ * is sent or `delivery.charge_locked` is true.
+ */
+export async function updateAdminOrderAddressAction(id: number | string, payload: OrderAddressUpdate) {
+  return adminRequest<AdminOrderDetail>("PATCH", "UPDATE_ADMIN_ORDER_ADDRESS", "Failed to update the delivery address", {
+    pathParams: { id },
+    body: payload,
   });
 }
 

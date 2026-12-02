@@ -156,6 +156,7 @@ export const ApiEndpoints = {
   GET_ADMIN_ORDER: '/admin/orders/:id',
   UPDATE_ADMIN_ORDER_STATUS: '/admin/orders/:id/status',
   UPDATE_ADMIN_ORDER_PAYMENT: '/admin/orders/:id/payment',
+  UPDATE_ADMIN_ORDER_ADDRESS: '/admin/orders/:id/address',
   GET_ADMIN_ORDER_INVOICE: '/admin/orders/:id/invoice',
   GET_ADMIN_ORDER_REFUNDS: '/admin/orders/:id/refunds',
   CREATE_ADMIN_ORDER_REFUND: '/admin/orders/:id/refunds',

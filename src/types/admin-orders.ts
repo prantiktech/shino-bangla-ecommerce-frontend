@@ -76,6 +76,21 @@ export interface OrderAddress {
   division_id: number | null;
 }
 
+/** PATCH /admin/orders/{id}/address: the receiver and the whole address, sent in full. */
+export interface OrderAddressUpdate {
+  name: string;
+  phone: string;
+  address: {
+    line1: string;
+    line2: string | null;
+    area: string | null;
+    district_id: number;
+    postcode: string | null;
+  };
+  /** Keep the current delivery charge even if the new district is in another zone. */
+  keep_delivery_charge?: boolean;
+}
+
 export interface AdminOrderRow {
   id: number;
   number: string;
@@ -145,7 +160,15 @@ export interface AdminOrderDetail {
   };
   shipping_address: OrderAddress | null;
   billing_address: OrderAddress | null;
-  delivery: { zone_id: number | null; zone: string | null; days_min: number | null; days_max: number | null; weight_grams: number | null } | null;
+  delivery: {
+    zone_id: number | null;
+    zone: string | null;
+    days_min: number | null;
+    days_max: number | null;
+    weight_grams: number | null;
+    /** True when changing the address leaves the delivery charge as it is: booked with a courier, shipped or over, or paid. */
+    charge_locked?: boolean;
+  } | null;
   items: AdminOrderItem[];
   totals: {
     subtotal: number;

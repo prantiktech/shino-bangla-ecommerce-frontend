@@ -863,6 +863,7 @@ export function OrdersManagement({
           }}
           onChanged={onChanged}
           onShowPhoneOrders={showPhoneOrders}
+          districts={districts}
         />
       )}
     </div>
