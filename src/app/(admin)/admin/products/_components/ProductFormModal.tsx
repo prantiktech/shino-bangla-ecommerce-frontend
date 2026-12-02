@@ -12,6 +12,7 @@ import {
   updateAdminProductLinksAction,
 } from "@/app/(admin)/actions/products";
 import type { OptionType } from "@/app/(admin)/actions/option-types";
+import { ShippingZone, getAdminShippingZonesAction } from "@/app/(admin)/actions/shipping";
 import {
   Button,
   Field,
@@ -86,6 +87,9 @@ interface FormState {
   is_trending: boolean;
   is_new_arrival: boolean;
   is_best_seller: boolean;
+  /** Zone id → the product's own delivery charge in taka; blank = the zone's normal rate. */
+  shipping_charges: Record<number, string>;
+  shipping_charge_per_piece: boolean;
   main_image: MediaValue | null;
   gallery: MediaValue[];
   video_url: string;
@@ -129,6 +133,8 @@ const blankForm = (): FormState => ({
   is_trending: false,
   is_new_arrival: true,
   is_best_seller: false,
+  shipping_charges: {},
+  shipping_charge_per_piece: true,
   main_image: null,
   gallery: [],
   video_url: "",
@@ -202,6 +208,8 @@ function fromDetail(p: AdminProductDetail): FormState {
     is_trending: p.is_trending,
     is_new_arrival: p.is_new_arrival,
     is_best_seller: p.is_best_seller,
+    shipping_charges: Object.fromEntries((p.shipping_charges ?? []).map((c) => [c.zone_id, poishaToTaka(c.charge)])),
+    shipping_charge_per_piece: p.shipping_charge_per_piece ?? true,
     main_image: p.main_image ? { id: p.main_image.id, url: p.main_image.url } : null,
     gallery: (p.gallery ?? []).map((g) => ({ id: g.id, url: g.url })),
     video_url: p.video_url ?? "",
@@ -266,12 +274,21 @@ function validate(f: FormState): { tab: Tab; message: string } | null {
     const max = intOrNull(v.max_order_qty);
     if (min !== null && max !== null && max < min) return { tab: "variants", message: `Maximum order quantity is below the minimum${n}.` };
   }
+  for (const v of Object.values(f.shipping_charges)) {
+    if (v.trim() === "") continue;
+    const charge = takaToPoisha(v);
+    if (charge === null || charge < 0) return { tab: "variants", message: "A delivery charge must be 0 or more taka." };
+  }
   if (f.specifications.some((s) => !s.key.trim() || !s.value.trim()))
     return { tab: "specs", message: "Every specification needs a name and a value, or remove the empty row." };
   return null;
 }
 
-function toPayload(f: FormState): AdminProductPayload {
+/**
+ * @param zones the zones the form showed; without them (not loaded, or no `shipping.view`)
+ * the product's delivery charges are left as they are.
+ */
+function toPayload(f: FormState, zones: ShippingZone[] | null): AdminProductPayload {
   const hasOptions = f.options.length > 0;
   return {
     name: f.name.trim(),
@@ -287,6 +304,15 @@ function toPayload(f: FormState): AdminProductPayload {
     is_trending: f.is_trending,
     is_new_arrival: f.is_new_arrival,
     is_best_seller: f.is_best_seller,
+    shipping_charge_per_piece: f.shipping_charge_per_piece,
+    ...(zones
+      ? {
+          shipping_charges: zones.flatMap((z) => {
+            const charge = takaToPoisha(f.shipping_charges[z.id] ?? "");
+            return charge === null ? [] : [{ zone_id: z.id, charge }];
+          }),
+        }
+      : {}),
     main_image_id: f.main_image?.id ?? null,
     gallery_image_ids: f.gallery.map((g) => g.id),
     video_url: f.video_url.trim() || null,
@@ -352,6 +378,8 @@ export function ProductFormModal({
   const [formError, setFormError] = useState<string | null>(null);
   const [tagInput, setTagInput] = useState("");
   const [loadedFor, setLoadedFor] = useState<number | null | undefined>(undefined);
+  const [zones, setZones] = useState<ShippingZone[] | null>(null);
+  const [zonesError, setZonesError] = useState<string | null>(null);
 
   // Reset or load whenever the modal opens for a different product (adjusted during render).
   const key = open ? productId : undefined;
@@ -366,6 +394,20 @@ export function ProductFormModal({
       setLoading(!!productId);
     }
   }
+
+  // Delivery zones, for the product's own delivery charges. Loaded once.
+  useEffect(() => {
+    if (!open || zones) return;
+    let cancelled = false;
+    getAdminShippingZonesAction().then((res) => {
+      if (cancelled) return;
+      if (res.success) setZones(res.data);
+      else setZonesError(res.error.message);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, zones]);
 
   // Fetch the product being edited; state is only set from the async callback.
   useEffect(() => {
@@ -403,7 +445,7 @@ export function ProductFormModal({
     }
     setSaving(true);
     setFormError(null);
-    const payload = toPayload(form);
+    const payload = toPayload(form, zones);
     const res = productId ? await updateAdminProductAction(productId, payload) : await createAdminProductAction(payload);
     if (!res.success) {
       setSaving(false);
@@ -572,7 +614,17 @@ export function ProductFormModal({
           )}
 
           {tab === "variants" && (
-            <VariantsEditor form={form} setForm={setForm} setVariant={setVariant} optionTypes={optionTypes} editing={!!productId} />
+            <div className="space-y-5">
+              <VariantsEditor form={form} setForm={setForm} setVariant={setVariant} optionTypes={optionTypes} editing={!!productId} />
+              <DeliveryCharges
+                zones={zones}
+                error={zonesError}
+                value={form.shipping_charges}
+                perPiece={form.shipping_charge_per_piece}
+                onChange={(charges) => set("shipping_charges", charges)}
+                onPerPieceChange={(v) => set("shipping_charge_per_piece", v)}
+              />
+            </div>
           )}
 
           {tab === "specs" && (
@@ -1075,6 +1127,66 @@ function VariantsEditor({
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The product's own delivery charge in each zone, for heavy or bulky items. A blank zone uses
+ * its normal rate. The rest of the cart still pays the normal rate, and the two are added;
+ * "free delivery above" waives only the normal part.
+ */
+function DeliveryCharges({
+  zones,
+  error,
+  value,
+  perPiece,
+  onChange,
+  onPerPieceChange,
+}: {
+  zones: ShippingZone[] | null;
+  error: string | null;
+  value: Record<number, string>;
+  perPiece: boolean;
+  onChange: (charges: Record<number, string>) => void;
+  onPerPieceChange: (perPiece: boolean) => void;
+}) {
+  return (
+    <div className="rounded-xl ring-1 ring-slate-200 p-4 space-y-4">
+      <div>
+        <h3 className="text-sm font-semibold text-slate-900">Delivery charge</h3>
+        <p className="text-sm text-slate-500">
+          Optional, for heavy or bulky items. Leave a zone blank to use its normal delivery charge. If the cart has other
+          products too, they pay the normal charge and this is added on top. “Free delivery above” does not apply to it.
+        </p>
+      </div>
+      {error ? (
+        <p className="text-sm text-amber-700">Delivery zones could not be loaded ({error}). Saving keeps the current charges.</p>
+      ) : !zones ? (
+        <Spinner />
+      ) : zones.length === 0 ? (
+        <p className="text-sm text-slate-500">No delivery zones yet. Add them on the Shipping page first.</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {zones.map((z) => (
+              <Field key={z.id} label={z.is_active ? z.name : `${z.name} (off)`}>
+                <MoneyInput
+                  value={value[z.id] ?? ""}
+                  onChange={(taka) => onChange({ ...value, [z.id]: taka })}
+                  placeholder="Normal rate"
+                />
+              </Field>
+            ))}
+          </div>
+          <Toggle
+            checked={perPiece}
+            onChange={onPerPieceChange}
+            label="Charge for each piece"
+            description={perPiece ? "2 pieces pay the charge twice." : "Charged once, however many pieces are bought."}
+          />
+        </>
+      )}
     </div>
   );
 }

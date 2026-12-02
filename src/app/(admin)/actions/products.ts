@@ -87,6 +87,10 @@ export interface AdminProductDetail {
   is_trending: boolean;
   is_new_arrival: boolean;
   is_best_seller: boolean;
+  /** The product's own delivery charge per zone (heavy items), poisha. A zone not listed uses its normal rate. */
+  shipping_charges?: { zone_id: number; zone_name: string | null; charge: number }[];
+  /** true = the charge is multiplied by the quantity; false = charged once per order. */
+  shipping_charge_per_piece?: boolean;
   seo_title: string | null;
   seo_description: string | null;
   seo_keywords: string | null;
@@ -131,6 +135,9 @@ export interface AdminProductPayload {
   is_trending?: boolean;
   is_new_arrival?: boolean;
   is_best_seller?: boolean;
+  /** Replaces the whole set; [] removes them all; left out, they are kept. */
+  shipping_charges?: { zone_id: number; charge: number }[];
+  shipping_charge_per_piece?: boolean;
   seo_title?: string | null;
   seo_description?: string | null;
   seo_keywords?: string | null;

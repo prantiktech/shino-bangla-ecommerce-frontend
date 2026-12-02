@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import {
@@ -35,6 +35,7 @@ import {
   CheckoutQuoteResponse,
 } from "@/app/(user)/actions/checkout";
 import { Address } from "@/app/(user)/actions/addresses";
+import { rememberDeliveryDistrict, rememberedDeliveryDistrict, subscribeDeliveryDistrict } from "@/lib/utils/delivery-district";
 import { applyCouponAction, removeCouponAction } from "@/app/(user)/actions/cart";
 import confetti from "canvas-confetti";
 import { PhoneCodeField, normaliseBdMobile } from "@/components/orders/PhoneCodeField";
@@ -64,7 +65,13 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
   const [line1, setLine1] = useState("");
   const [line2, setLine2] = useState("");
   const [area, setArea] = useState("");
-  const [districtId, setDistrictId] = useState<number>(locations[0]?.id || 21);
+  // Starts on the district the shopper chose last time (the cart drawer showed its delivery
+  // charge), else the first in the list (Dhaka), until they pick one here.
+  const [chosenDistrictId, setDistrictId] = useState<number | null>(null);
+  const remembered = useSyncExternalStore(subscribeDeliveryDistrict, rememberedDeliveryDistrict, () => null);
+  const districtId =
+    chosenDistrictId ??
+    (remembered && locations.some((l) => l.id === remembered) ? remembered : locations[0]?.id || 21);
   const [postcode, setPostcode] = useState("");
 
   // Billing Address Toggle & Fields
@@ -125,6 +132,12 @@ export function CheckoutClient({ initialAddresses, locations, phoneVerification 
         }
         if (!isCancelled && res.success && res.data) {
           setQuote(res.data);
+          // The cart drawer shows this district's delivery charge from now on.
+          rememberDeliveryDistrict(
+            useNewAddress || !selectedAddressId
+              ? districtId
+              : initialAddresses.find((a) => a.id === selectedAddressId)?.district_id,
+          );
           // If current payment method is not in offered payment methods, select the first available
           if (
             res.data.payment_methods &&

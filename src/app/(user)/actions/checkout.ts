@@ -26,6 +26,10 @@ export interface CheckoutQuoteShipping {
   zone_name: string;
   charge: number;
   free_applied: boolean;
+  /** The zone's normal charge for the rest of the cart (0 when waived by "free above"). */
+  standard_charge?: number;
+  /** Products with their own delivery charge in this zone (heavy items). */
+  product_charges?: { product_id: number; name: string; quantity: number; charge: number }[];
   delivery_days_min: number;
   delivery_days_max: number;
 }
@@ -585,5 +589,40 @@ export async function saveIncompleteOrderAction(
     };
   } catch (error) {
     return handleActionError(error);
+  }
+}
+
+/**
+ * The district whose delivery charge the cart drawer shows before the shopper has chosen one:
+ * the first district of the Inside Dhaka zone (type `inside_city`), else Dhaka. null when it
+ * cannot be found; the cart then shows the default zone's charge.
+ */
+export async function getDefaultDeliveryDistrictAction(): Promise<number | null> {
+  type Named = { id: number; name: string; type?: string; districts?: string[] };
+  const list = (res: ActionResponse<unknown>): Named[] => {
+    if (!res.success || !res.data) return [];
+    const body = res.data as { data?: unknown };
+    const rows = Array.isArray(body.data) ? body.data : Array.isArray(res.data) ? res.data : [];
+    return rows as Named[];
+  };
+
+  try {
+    const zones = list(await serverGet("GET_SHIPPING_ZONES"));
+    const inside = zones.find((z) => z.type === "inside_city") ?? zones.find((z) => /dhaka/i.test(z.name ?? ""));
+    const wanted = String(inside?.districts?.[0] ?? "Dhaka").toLowerCase();
+
+    // Try the division of the same name first (Dhaka district is in Dhaka division), then the rest.
+    const divisions = list(await serverGet("GET_LOCATIONS"));
+    const ordered = [...divisions].sort((a, b) =>
+      String(a.name).toLowerCase() === wanted ? -1 : String(b.name).toLowerCase() === wanted ? 1 : 0,
+    );
+    for (const division of ordered) {
+      const districts = list(await serverGet("GET_LOCATIONS", { params: { parent_id: division.id } }));
+      const match = districts.find((d) => String(d.name).toLowerCase() === wanted);
+      if (match) return Number(match.id);
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
