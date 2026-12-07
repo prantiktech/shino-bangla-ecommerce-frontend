@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Banknote,
@@ -8,8 +8,10 @@ import {
   Clock,
   CreditCard,
   Eye,
+  FileDown,
   PackageCheck,
   Plus,
+  Printer,
   ScanBarcode,
   ShoppingBag,
   Truck,
@@ -74,6 +76,12 @@ import {
   type OrderDatePreset,
   type OrderFilters,
 } from "./filters";
+import {
+  MAX_BULK_INVOICE_ORDERS,
+  downloadPdfBlob,
+  fetchBulkInvoicesPdf,
+  openPdfBlobInTab,
+} from "./bulk-invoices";
 
 const MAIN_TABS: (OrderStatus | "")[] = [
   "",
@@ -188,8 +196,152 @@ export function OrdersManagement({
   const [loading, setLoading] = useState(false);
   const [viewing, setViewing] = useState<number | null>(openOrderId);
   const [creating, setCreating] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkInvoiceMode, setBulkInvoiceMode] = useState<"print" | "download" | null>(null);
+  const [bulkInvoiceError, setBulkInvoiceError] = useState<string | null>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  const lastClickedIndexRef = useRef<number | null>(null);
+  const shiftHeldRef = useRef(false);
   const [, setTick] = useState(0);
   const { notice, success, error, clear } = useNotice();
+
+  const canPrintInvoices = can("orders.view");
+  const selectedSet = new Set(selectedIds);
+  const visibleIds = list.data.map((o) => o.id);
+  const selectedOnPageCount = visibleIds.filter((id) => selectedSet.has(id)).length;
+  const allOnPageSelected = visibleIds.length > 0 && selectedOnPageCount === visibleIds.length;
+  const someOnPageSelected = selectedOnPageCount > 0 && !allOnPageSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someOnPageSelected;
+    }
+  }, [someOnPageSelected]);
+
+  useEffect(() => {
+    lastClickedIndexRef.current = null;
+  }, [list.data]);
+
+  const toggleSelectAllOnPage = () => {
+    if (allOnPageSelected) {
+      const visibleSet = new Set(visibleIds);
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+      return;
+    }
+
+    const toAdd = visibleIds.filter((id) => !selectedSet.has(id));
+    if (toAdd.length === 0) return;
+
+    const remaining = MAX_BULK_INVOICE_ORDERS - selectedIds.length;
+    if (remaining <= 0) {
+      error(`You can select at most ${MAX_BULK_INVOICE_ORDERS} orders at a time.`);
+      return;
+    }
+
+    if (toAdd.length > remaining) {
+      setSelectedIds((prev) => [...prev, ...toAdd.slice(0, remaining)]);
+      error(
+        `Selection limit is ${MAX_BULK_INVOICE_ORDERS} orders. Added the first ${remaining} from this page.`
+      );
+      return;
+    }
+
+    setSelectedIds((prev) => [...prev, ...toAdd]);
+  };
+
+  const toggleOrderSelection = (orderId: number, rowIndex: number) => {
+    const useRange = shiftHeldRef.current && lastClickedIndexRef.current !== null;
+    shiftHeldRef.current = false;
+
+    if (useRange && lastClickedIndexRef.current !== null) {
+      const start = Math.min(lastClickedIndexRef.current, rowIndex);
+      const end = Math.max(lastClickedIndexRef.current, rowIndex);
+      const rangeIds = list.data.slice(start, end + 1).map((o) => o.id);
+      const shouldSelect = !selectedSet.has(orderId);
+
+      if (shouldSelect) {
+        const toAdd = rangeIds.filter((id) => !selectedSet.has(id));
+        const remaining = MAX_BULK_INVOICE_ORDERS - selectedIds.length;
+        if (remaining <= 0) {
+          error(`You can select at most ${MAX_BULK_INVOICE_ORDERS} orders at a time.`);
+        } else if (toAdd.length > remaining) {
+          setSelectedIds((prev) => [...prev, ...toAdd.slice(0, remaining)]);
+          error(
+            `Selection limit is ${MAX_BULK_INVOICE_ORDERS} orders. Added the first ${remaining} orders in the range.`
+          );
+        } else if (toAdd.length > 0) {
+          setSelectedIds((prev) => [...prev, ...toAdd]);
+        }
+      } else {
+        const rangeSet = new Set(rangeIds);
+        setSelectedIds((prev) => prev.filter((id) => !rangeSet.has(id)));
+      }
+
+      lastClickedIndexRef.current = rowIndex;
+      return;
+    }
+
+    lastClickedIndexRef.current = rowIndex;
+
+    if (selectedSet.has(orderId)) {
+      setSelectedIds((prev) => prev.filter((id) => id !== orderId));
+      return;
+    }
+
+    if (selectedIds.length >= MAX_BULK_INVOICE_ORDERS) {
+      error(`You can select at most ${MAX_BULK_INVOICE_ORDERS} orders at a time.`);
+      return;
+    }
+
+    setSelectedIds((prev) => [...prev, orderId]);
+  };
+
+  const handleBulkInvoices = async (mode: "print" | "download") => {
+    if (selectedIds.length === 0 || bulkInvoiceMode !== null) return;
+    clear();
+    setBulkInvoiceError(null);
+    setBulkInvoiceMode(mode);
+
+    // Open the tab synchronously on click so browser popup blockers allow it.
+    let preOpenedTab: Window | null = null;
+    if (mode === "print") {
+      preOpenedTab = window.open("", "_blank");
+      try {
+        if (preOpenedTab) {
+          preOpenedTab.document.title = "Generating invoices…";
+        }
+      } catch {
+        /* ignore cross-context access errors */
+      }
+    }
+
+    try {
+      const res = await fetchBulkInvoicesPdf(selectedIds);
+      if (!res.ok) {
+        if (preOpenedTab && !preOpenedTab.closed) preOpenedTab.close();
+        setBulkInvoiceError(res.message);
+        error(res.message);
+        return;
+      }
+
+      const count = selectedIds.length;
+      const label = `${count} ${count === 1 ? "invoice" : "invoices"}`;
+
+      if (mode === "download") {
+        downloadPdfBlob(res.blob, res.filename);
+        success(`Downloaded PDF with ${label}.`);
+      } else {
+        const outcome = openPdfBlobInTab(res.blob, preOpenedTab, res.filename);
+        success(
+          outcome === "opened"
+            ? `Opened PDF with ${label} in a new tab.`
+            : `Popup blocked — downloaded PDF with ${label} instead.`
+        );
+      }
+    } finally {
+      setBulkInvoiceMode(null);
+    }
+  };
 
   // Keep relative "just now / X mins ago" labels ticking smoothly every 30s
   useEffect(() => {
@@ -611,8 +763,84 @@ export function OrdersManagement({
         </div>
       )}
 
+      {/* Bulk Invoice Action Bar */}
+      {canPrintInvoices && selectedIds.length > 0 && (
+        <div className="sticky top-16 z-30 rounded-xl bg-slate-900 text-white px-4 py-2.5 shadow-lg space-y-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2 mr-1">
+              <span className="text-sm font-semibold tabular-nums">
+                {selectedIds.length} {selectedIds.length === 1 ? "order" : "orders"} selected
+              </span>
+              <span className="text-xs text-slate-400 tabular-nums">
+                / {MAX_BULK_INVOICE_ORDERS} max
+                {selectedIds.length > selectedOnPageCount
+                  ? ` · ${selectedOnPageCount} on this page`
+                  : ""}
+              </span>
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              icon={Printer}
+              loading={bulkInvoiceMode === "print"}
+              disabled={bulkInvoiceMode !== null}
+              onClick={() => void handleBulkInvoices("print")}
+            >
+              Print Invoices (PDF)
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={FileDown}
+              loading={bulkInvoiceMode === "download"}
+              disabled={bulkInvoiceMode !== null}
+              onClick={() => void handleBulkInvoices("download")}
+            >
+              Download PDF
+            </Button>
+            <button
+              type="button"
+              disabled={bulkInvoiceMode !== null}
+              onClick={() => {
+                setSelectedIds([]);
+                setBulkInvoiceError(null);
+              }}
+              className="ml-auto text-xs text-slate-300 hover:text-white cursor-pointer disabled:opacity-50"
+            >
+              Clear selection
+            </button>
+          </div>
+          {bulkInvoiceError && (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-rose-500/15 border border-rose-400/30 px-3 py-1.5 text-xs text-rose-200">
+              <span>{bulkInvoiceError}</span>
+              <button
+                type="button"
+                onClick={() => setBulkInvoiceError(null)}
+                aria-label="Dismiss error"
+                className="text-rose-200 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       <TableShell>
         <THead>
+          {canPrintInvoices && (
+            <th className={`${th} w-10`}>
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                aria-label="Select all orders on this page"
+                className="w-4 h-4 accent-[var(--color-primary)] cursor-pointer align-middle"
+                checked={allOnPageSelected}
+                disabled={loading || visibleIds.length === 0}
+                onChange={toggleSelectAllOnPage}
+              />
+            </th>
+          )}
           <th className={`${th} w-12`}>#</th>
           <th className={th}>Order</th>
           <th className={th}>Customer</th>
@@ -627,10 +855,10 @@ export function OrdersManagement({
         </THead>
         <TBody>
           {loading ? (
-            <LoadingRows cols={11} />
+            <LoadingRows cols={canPrintInvoices ? 12 : 11} />
           ) : list.data.length === 0 ? (
             <tr>
-              <td colSpan={11}>
+              <td colSpan={canPrintInvoices ? 12 : 11}>
                 <EmptyState
                   icon={ShoppingBag}
                   title="No orders found"
@@ -656,13 +884,35 @@ export function OrdersManagement({
                 : null;
               const progress = getStepProgress(o.status);
               const freshness = arrivalFreshness(o.placed_at);
+              const isSelected = selectedSet.has(o.id);
 
               return (
                 <tr
                   key={o.id}
-                  className="hover:bg-slate-50/70 cursor-pointer transition-colors group"
+                  className={cn(
+                    "cursor-pointer transition-colors group",
+                    isSelected ? "bg-brand-50/40 hover:bg-brand-50/60" : "hover:bg-slate-50/70"
+                  )}
                   onClick={() => setViewing(o.id)}
                 >
+                  {canPrintInvoices && (
+                    <td
+                      className={td}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Select order #${o.number}`}
+                        className="w-4 h-4 accent-[var(--color-primary)] cursor-pointer align-middle"
+                        checked={isSelected}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          shiftHeldRef.current = e.shiftKey;
+                        }}
+                        onChange={() => toggleOrderSelection(o.id, idx)}
+                      />
+                    </td>
+                  )}
                   <td className={`${td} text-xs font-mono text-slate-400 tabular-nums`}>
                     {rowNum}
                   </td>
