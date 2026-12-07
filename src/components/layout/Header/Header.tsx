@@ -8,9 +8,9 @@ import { NavBar } from "./NavBar";
  */
 export const Header: React.FC = () => {
   return (
-    <header className="sticky top-0 z-50 w-full bg-white shadow-[0_1px_0_rgb(15_23_42/0.04),0_2px_8px_-2px_rgb(15_23_42/0.08)]">
+    <header className="sticky top-0 z-50 w-full bg-white rounded-b-xl shadow-[0_1px_0_rgb(15_23_42/0.04),0_2px_8px_-2px_rgb(15_23_42/0.08)]">
       <TopHeader />
-      <Suspense fallback={<div className="h-11 bg-primary" aria-hidden="true" />}>
+      <Suspense fallback={<div className="h-11 w-full bg-primary rounded-xl" aria-hidden="true" />}>
         <NavBar />
       </Suspense>
     </header>

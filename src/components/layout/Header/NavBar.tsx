@@ -237,7 +237,7 @@ export const NavBar: React.FC = () => {
   return (
     <nav
       ref={navContainerRef}
-      className="bg-primary text-white relative z-30 select-none overflow-visible"
+      className="w-full bg-primary text-white rounded-xl relative z-30 select-none overflow-visible"
       aria-label="Categories navigation"
     >
       <div className="max-w-7xl mx-auto px-4 md:px-8 overflow-visible">
