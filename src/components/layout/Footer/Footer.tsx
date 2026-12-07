@@ -107,7 +107,7 @@ export async function Footer() {
       <div className="max-w-7xl mx-auto px-4 md:px-8 py-12">
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-x-6 gap-y-10">
           <div className="col-span-2 space-y-5">
-            <Logo variant="light" />
+            <Logo variant="light" logoUrl={settings?.logo_url ?? null} storeName={storeName} />
             <p className="text-sm text-slate-400 max-w-sm leading-relaxed">
               Bangladesh&apos;s trusted destination for genuine products, hardware and safety
               equipment, delivered fast with cash on delivery.

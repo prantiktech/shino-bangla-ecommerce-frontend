@@ -91,9 +91,18 @@ export const NavBar: React.FC = () => {
 
   useEffect(() => {
     checkScrollState();
+    const el = sliderRef.current;
     const handleResize = () => checkScrollState();
     window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+    const observer =
+      el && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => checkScrollState())
+        : null;
+    if (el && observer) observer.observe(el);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      observer?.disconnect();
+    };
   }, []);
 
   // Close any open menu after navigation (state adjusted during render, no effect needed)
@@ -139,13 +148,15 @@ export const NavBar: React.FC = () => {
   // Scroll action handlers
   const handleScrollLeft = () => {
     if (sliderRef.current) {
-      sliderRef.current.scrollBy({ left: -220, behavior: "smooth" });
+      const step = Math.max(140, Math.round(sliderRef.current.clientWidth * 0.75));
+      sliderRef.current.scrollBy({ left: -step, behavior: "smooth" });
     }
   };
 
   const handleScrollRight = () => {
     if (sliderRef.current) {
-      sliderRef.current.scrollBy({ left: 220, behavior: "smooth" });
+      const step = Math.max(140, Math.round(sliderRef.current.clientWidth * 0.75));
+      sliderRef.current.scrollBy({ left: step, behavior: "smooth" });
     }
   };
 
@@ -369,20 +380,27 @@ export const NavBar: React.FC = () => {
             )}
           </div>
 
-          {/* 2. Center Section: Sliding Nav Bar with White Circular Arrows */}
-          <div className="flex-1 flex items-center min-w-0 mx-1 md:mx-2 relative">
+          {/* 2. Center Section: Sliding Nav Bar with Scroll Arrows */}
+          <div className="flex-1 flex items-center min-w-0 mx-0.5 sm:mx-1 md:mx-2 relative">
             
-            {/* Left Scroll Arrow (White circle with orange arrow) */}
-            <button
-              onClick={handleScrollLeft}
-              disabled={!canScrollLeft}
-              aria-label="Scroll categories left"
-              className={`hidden sm:flex w-7 h-7 rounded-full items-center justify-center bg-white/15 text-white hover:bg-white/25 active:scale-95 transition-all shrink-0 mr-1.5 ${
-                !canScrollLeft ? "opacity-0 pointer-events-none" : "cursor-pointer"
+            {/* Left Scroll Arrow (edge overlay with gradient fade on mobile, inline on sm+) */}
+            <div
+              className={`absolute left-0 inset-y-0 z-10 flex items-center pr-3 bg-gradient-to-r from-primary via-primary/90 to-transparent sm:static sm:bg-none sm:pr-0 sm:mr-1.5 transition-opacity duration-200 pointer-events-none ${
+                !canScrollLeft ? "opacity-0" : "opacity-100"
               }`}
             >
-              <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
-            </button>
+              <button
+                type="button"
+                onClick={handleScrollLeft}
+                disabled={!canScrollLeft}
+                aria-label="Scroll categories left"
+                className={`flex w-6 h-6 sm:w-7 sm:h-7 rounded-full items-center justify-center bg-white/25 sm:bg-white/15 text-white hover:bg-white/35 sm:hover:bg-white/25 active:scale-95 transition-all shrink-0 shadow-xs sm:shadow-none ${
+                  canScrollLeft ? "pointer-events-auto cursor-pointer" : "pointer-events-none"
+                }`}
+              >
+                <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
+              </button>
+            </div>
 
             {/* Horizontally Scrollable Categories Slider */}
             <div
@@ -404,7 +422,7 @@ export const NavBar: React.FC = () => {
                     <Link
                       href={`/category/${category.slug}`}
                       aria-current={isCurrent ? "page" : undefined}
-                      className={`whitespace-nowrap px-3 py-1.5 rounded-md text-xs md:text-[13px] font-medium transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                      className={`whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-md text-xs md:text-[13px] font-medium transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
                         isActiveHover || isCurrent
                           ? "bg-white/20 text-white"
                           : "text-white/90 hover:text-white hover:bg-white/10"
@@ -417,17 +435,24 @@ export const NavBar: React.FC = () => {
               })}
             </div>
 
-            {/* Right Scroll Arrow (White circle with orange arrow) */}
-            <button
-              onClick={handleScrollRight}
-              disabled={!canScrollRight}
-              aria-label="Scroll categories right"
-              className={`hidden sm:flex w-7 h-7 rounded-full items-center justify-center bg-white/15 text-white hover:bg-white/25 active:scale-95 transition-all shrink-0 ml-1.5 ${
-                !canScrollRight ? "opacity-0 pointer-events-none" : "cursor-pointer"
+            {/* Right Scroll Arrow (edge overlay with gradient fade on mobile, inline on sm+) */}
+            <div
+              className={`absolute right-0 inset-y-0 z-10 flex items-center pl-3 bg-gradient-to-l from-primary via-primary/90 to-transparent sm:static sm:bg-none sm:pl-0 sm:ml-1.5 transition-opacity duration-200 pointer-events-none ${
+                !canScrollRight ? "opacity-0" : "opacity-100"
               }`}
             >
-              <ChevronRight className="w-4 h-4 stroke-[2.5]" />
-            </button>
+              <button
+                type="button"
+                onClick={handleScrollRight}
+                disabled={!canScrollRight}
+                aria-label="Scroll categories right"
+                className={`flex w-6 h-6 sm:w-7 sm:h-7 rounded-full items-center justify-center bg-white/25 sm:bg-white/15 text-white hover:bg-white/35 sm:hover:bg-white/25 active:scale-95 transition-all shrink-0 shadow-xs sm:shadow-none ${
+                  canScrollRight ? "pointer-events-auto cursor-pointer" : "pointer-events-none"
+                }`}
+              >
+                <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
+              </button>
+            </div>
           </div>
 
           {/* 3. Right Static Links */}

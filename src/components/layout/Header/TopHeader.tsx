@@ -9,7 +9,6 @@ import { useCart } from "@/context/CartContext";
 import { formatPrice } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
 import { getProductSuggestAction } from "@/app/(user)/actions/products";
-import { getSettingsAction } from "@/app/(user)/actions/settings";
 import { poishaToTaka } from "@/lib/utils/money";
 import { imageSrc } from "@/lib/utils/image";
 
@@ -22,19 +21,6 @@ export const TopHeader: React.FC = () => {
   const [productSuggestions, setProductSuggestions] = useState<any[]>([]);
   const [categorySuggestions, setCategorySuggestions] = useState<any[]>([]);
   const [brandSuggestions, setBrandSuggestions] = useState<any[]>([]);
-  const [logoUrl, setLogoUrl] = useState<string | null>(null);
-  const [storeName, setStoreName] = useState<string | null>(null);
-
-  useEffect(() => {
-    getSettingsAction()
-      .then((res) => {
-        if (res.success && res.data) {
-          if (res.data.logo_url) setLogoUrl(res.data.logo_url);
-          if (res.data.store_name) setStoreName(res.data.store_name);
-        }
-      })
-      .catch(() => {});
-  }, []);
 
   useEffect(() => {
     if (!searchQuery.trim()) {
@@ -72,7 +58,7 @@ export const TopHeader: React.FC = () => {
     <div className="bg-white text-slate-900 border-b border-slate-100 relative z-40">
       <div className="max-w-7xl mx-auto px-4 md:px-8 py-2.5 md:py-3 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-4 gap-y-2.5 md:gap-8">
 
-        <Logo showTagline logoUrl={logoUrl} storeName={storeName} />
+        <Logo showTagline />
 
         {/* Search: full-width second row on mobile, inline on desktop */}
         <div className="order-last md:order-none w-full md:w-auto md:flex-1 md:max-w-2xl relative">
