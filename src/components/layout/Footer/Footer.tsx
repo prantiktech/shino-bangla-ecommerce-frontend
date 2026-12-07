@@ -16,6 +16,7 @@ import { NewsletterForm } from "./NewsletterForm";
 import { getSettingsAction } from "@/app/(user)/actions/settings";
 import { getPagesAction } from "@/app/(user)/actions/content";
 import { getCategoriesAction } from "@/app/(user)/actions/categories";
+import { STORE_PHONE_DISPLAY, STORE_PHONE_E164 } from "@/lib/constants/contact";
 
 const SERVICE_HIGHLIGHTS = [
   { icon: Truck, title: "Fast Delivery", text: "All across Bangladesh" },
@@ -113,38 +114,34 @@ export async function Footer() {
               equipment, delivered fast with cash on delivery.
             </p>
 
-            {settings && (
-              <ul className="space-y-2.5 text-sm">
-                {settings.store_phone && (
-                  <li>
-                    <a
-                      href={`tel:${settings.store_phone.replace(/\s/g, "")}`}
-                      className="inline-flex items-center gap-2.5 text-slate-300 hover:text-white transition-colors"
-                    >
-                      <PhoneCall className="w-4 h-4 text-brand-400 shrink-0" />
-                      <span>{settings.store_phone}</span>
-                    </a>
-                  </li>
-                )}
-                {settings.store_email && (
-                  <li>
-                    <a
-                      href={`mailto:${settings.store_email}`}
-                      className="inline-flex items-center gap-2.5 text-slate-300 hover:text-white transition-colors"
-                    >
-                      <Mail className="w-4 h-4 text-brand-400 shrink-0" />
-                      <span className="break-all">{settings.store_email}</span>
-                    </a>
-                  </li>
-                )}
-                {settings.store_address && (
-                  <li className="flex items-start gap-2.5 text-slate-300">
-                    <MapPin className="w-4 h-4 text-brand-400 shrink-0 mt-0.5" />
-                    <span className="whitespace-pre-line">{settings.store_address}</span>
-                  </li>
-                )}
-              </ul>
-            )}
+            <ul className="space-y-2.5 text-sm">
+              <li>
+                <a
+                  href={`tel:${STORE_PHONE_E164}`}
+                  className="inline-flex items-center gap-2.5 text-slate-300 hover:text-white transition-colors"
+                >
+                  <PhoneCall className="w-4 h-4 text-brand-400 shrink-0" />
+                  <span>{STORE_PHONE_DISPLAY}</span>
+                </a>
+              </li>
+              {settings?.store_email && (
+                <li>
+                  <a
+                    href={`mailto:${settings.store_email}`}
+                    className="inline-flex items-center gap-2.5 text-slate-300 hover:text-white transition-colors"
+                  >
+                    <Mail className="w-4 h-4 text-brand-400 shrink-0" />
+                    <span className="break-all">{settings.store_email}</span>
+                  </a>
+                </li>
+              )}
+              {settings?.store_address && (
+                <li className="flex items-start gap-2.5 text-slate-300">
+                  <MapPin className="w-4 h-4 text-brand-400 shrink-0 mt-0.5" />
+                  <span className="whitespace-pre-line">{settings.store_address}</span>
+                </li>
+              )}
+            </ul>
           </div>
 
           <FooterColumn title="Shop" links={categoryLinks} />

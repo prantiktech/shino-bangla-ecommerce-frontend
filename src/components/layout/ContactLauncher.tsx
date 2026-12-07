@@ -1,5 +1,10 @@
 import React from "react";
 import { getSettingsAction } from "@/app/(user)/actions/settings";
+import {
+  STORE_PHONE_DISPLAY,
+  STORE_PHONE_E164,
+  STORE_WHATSAPP_NUMBER,
+} from "@/lib/constants/contact";
 import { ContactLauncherButton, type ContactChannels } from "./ContactLauncherButton";
 
 /**
@@ -37,9 +42,11 @@ export async function ContactLauncher() {
   const settings = await getSettingsAction();
   const storeName = settings.success ? settings.data.store_name : undefined;
   const channels: ContactChannels = {
-    whatsapp: toWhatsAppNumber(process.env.NEXT_PUBLIC_WHATSAPP_NUMBER) ?? toWhatsAppNumber(settings.success ? settings.data.store_phone : null),
+    whatsapp: toWhatsAppNumber(process.env.NEXT_PUBLIC_WHATSAPP_NUMBER) ?? STORE_WHATSAPP_NUMBER,
+    phone: STORE_PHONE_E164,
+    phoneDisplay: STORE_PHONE_DISPLAY,
     messenger: toMessengerUrl(process.env.NEXT_PUBLIC_MESSENGER_URL),
   };
-  if (!channels.whatsapp && !channels.messenger) return null;
+  if (!channels.whatsapp && !channels.phone && !channels.messenger) return null;
   return <ContactLauncherButton channels={channels} storeName={storeName || "us"} />;
 }

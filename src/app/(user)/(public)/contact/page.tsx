@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Clock, Mail, MapPin, Phone } from "lucide-react";
+import { Clock, Mail, MapPin, MessageCircle, Phone } from "lucide-react";
 import { getSettingsAction } from "@/app/(user)/actions/settings";
 import { Breadcrumb } from "@/components/common/Breadcrumb";
+import {
+  STORE_PHONE_DISPLAY,
+  STORE_PHONE_E164,
+  buildWhatsAppUrl,
+} from "@/lib/constants/contact";
 import { ContactForm } from "./ContactForm";
 
 export const metadata: Metadata = {
@@ -34,15 +39,28 @@ export default async function ContactPage() {
             <ContactForm />
           </div>
           <aside className="space-y-3">
-            {s?.store_phone && (
-              <a href={`tel:${s.store_phone.replace(/\s/g, "")}`} className="flex items-start gap-3 bg-white rounded-2xl ring-1 ring-slate-200/70 p-5 hover:ring-brand-200">
-                <Phone className="w-5 h-5 text-primary mt-0.5" />
-                <span>
-                  <span className="block text-sm font-semibold text-slate-900">Call us</span>
-                  <span className="block text-sm text-slate-600">{s.store_phone}</span>
-                </span>
-              </a>
-            )}
+            <a
+              href={`tel:${STORE_PHONE_E164}`}
+              className="flex items-start gap-3 bg-white rounded-2xl ring-1 ring-slate-200/70 p-5 hover:ring-brand-200 transition-all"
+            >
+              <Phone className="w-5 h-5 text-primary mt-0.5 shrink-0" />
+              <span>
+                <span className="block text-sm font-semibold text-slate-900">Call us</span>
+                <span className="block text-sm text-slate-600 font-mono">{STORE_PHONE_DISPLAY}</span>
+              </span>
+            </a>
+            <a
+              href={buildWhatsAppUrl("Hello Nogod Bazar, I have a question.")}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-start gap-3 bg-white rounded-2xl ring-1 ring-slate-200/70 p-5 hover:ring-emerald-300 transition-all"
+            >
+              <MessageCircle className="w-5 h-5 text-emerald-600 mt-0.5 shrink-0" />
+              <span>
+                <span className="block text-sm font-semibold text-slate-900">WhatsApp</span>
+                <span className="block text-sm text-slate-600 font-mono">{STORE_PHONE_DISPLAY}</span>
+              </span>
+            </a>
             {s?.store_email && (
               <a href={`mailto:${s.store_email}`} className="flex items-start gap-3 bg-white rounded-2xl ring-1 ring-slate-200/70 p-5 hover:ring-brand-200">
                 <Mail className="w-5 h-5 text-primary mt-0.5" />

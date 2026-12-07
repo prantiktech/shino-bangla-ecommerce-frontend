@@ -21,7 +21,9 @@ import {
   Package,
   Layers,
   ArrowRight,
+  ArrowUpRight,
   CheckCircle2,
+  PhoneCall,
 } from "lucide-react";
 import { ApiProduct, ApiProductVariant } from "@/app/(user)/actions/products";
 import { getProductReviewsAction, PublicReview } from "@/app/(user)/actions/reviews";
@@ -35,7 +37,20 @@ import { useAuth } from "@/context/AuthContext";
 import { poishaToTaka, formatVatRate, formatTakaAmount } from "@/lib/utils/money";
 import { imageAlt, imageSrc } from "@/lib/utils/image";
 import { mapApiProductToProduct } from "@/lib/utils/product-mapper";
+import {
+  STORE_PHONE_DISPLAY,
+  STORE_PHONE_E164,
+  buildProductWhatsAppOrderUrl,
+} from "@/lib/constants/contact";
 import { Product } from "@/types";
+
+function WhatsAppIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className} fill="currentColor">
+      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.85 9.85 0 0 0 12.04 2Zm0 18.15h-.01a8.23 8.23 0 0 1-4.2-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.2 8.2 0 0 1-1.26-4.38c0-4.54 3.7-8.23 8.25-8.23a8.18 8.18 0 0 1 5.83 2.42 8.18 8.18 0 0 1 2.41 5.82c0 4.54-3.7 8.23-8.23 8.23Zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.17.25-.64.81-.79.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.02-.38.11-.51.11-.11.25-.29.37-.43.13-.15.17-.25.25-.42.08-.17.04-.31-.02-.43-.06-.12-.56-1.34-.76-1.84-.2-.48-.41-.42-.56-.43h-.48a.92.92 0 0 0-.66.31c-.23.25-.87.85-.87 2.07 0 1.22.89 2.4 1.01 2.56.12.17 1.75 2.67 4.24 3.74.59.26 1.05.41 1.41.52.59.19 1.13.16 1.56.1.48-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.29Z" />
+    </svg>
+  );
+}
 
 interface ProductDetailClientProps {
   product: ApiProduct;
@@ -137,6 +152,25 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
     : null;
 
   const isCurrentlyInStock = selectedVariant ? selectedVariant.in_stock : product.in_stock;
+
+  const selectedVariantSummary = selectedVariant
+    ? selectedVariant.label || selectedVariant.value || null
+    : null;
+
+  const whatsappOrderHref = buildProductWhatsAppOrderUrl({
+    productName: product.name,
+    productSlug: product.slug,
+    variantLabel:
+      selectedVariantSummary && variants.length > 1
+        ? product.option?.name && (product.options?.length ?? 0) <= 1
+          ? `${product.option.name}: ${selectedVariantSummary}`
+          : selectedVariantSummary
+        : selectedVariantSummary,
+    sku: selectedVariant?.sku || null,
+    unitPriceTaka: currentPriceTaka,
+    quantity,
+    inStock: isCurrentlyInStock,
+  });
 
   // Handle Variant Selection (falls back to main_image when variant.image is null per IMAGES_API.md)
   const handleSelectVariant = (v: ApiProductVariant) => {
@@ -543,6 +577,59 @@ export function ProductDetailClient({ product, similarProducts, crossSellProduct
                     <span>Buy Now</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
+                </div>
+
+                {/* Quick Order via WhatsApp or Direct Call */}
+                <div className="rounded-2xl bg-slate-50/90 border border-slate-200/80 p-3 sm:p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                      Prefer instant order or have a question?
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">
+                      9 AM – 10 PM · Daily
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <a
+                      href={whatsappOrderHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group flex items-center gap-3 rounded-xl bg-white border border-slate-200/90 hover:border-emerald-400 hover:bg-emerald-50/40 px-3.5 py-2.5 transition-all shadow-2xs"
+                    >
+                      <span className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 group-hover:bg-[#25D366] group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                        <WhatsAppIcon className="w-4.5 h-4.5" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs sm:text-[13px] font-bold text-slate-900 group-hover:text-emerald-700 leading-tight transition-colors">
+                          Order on WhatsApp
+                        </span>
+                        <span className="block text-[11px] text-slate-500 truncate mt-0.5">
+                          Auto-filled · {quantity} × {formatTakaAmount(currentPriceTaka)}
+                        </span>
+                      </span>
+                      <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-emerald-600 shrink-0 transition-colors" />
+                    </a>
+
+                    <a
+                      href={`tel:${STORE_PHONE_E164}`}
+                      className="group flex items-center gap-3 rounded-xl bg-white border border-slate-200/90 hover:border-slate-400 hover:bg-slate-900/[0.03] px-3.5 py-2.5 transition-all shadow-2xs"
+                    >
+                      <span className="w-9 h-9 rounded-xl bg-slate-900/5 text-slate-800 group-hover:bg-slate-900 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                        <PhoneCall className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs sm:text-[13px] font-bold text-slate-900 leading-tight">
+                          Call to Order
+                        </span>
+                        <span className="block text-[11px] font-mono font-semibold text-slate-600 truncate mt-0.5">
+                          {STORE_PHONE_DISPLAY}
+                        </span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-700 shrink-0 transition-colors" />
+                    </a>
+                  </div>
                 </div>
               </div>
 

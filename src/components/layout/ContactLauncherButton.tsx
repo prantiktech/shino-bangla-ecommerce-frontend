@@ -2,11 +2,15 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { MessageCircle, X } from "lucide-react";
+import { MessageCircle, PhoneCall, X } from "lucide-react";
 
 export interface ContactChannels {
-  /** International number without "+", e.g. 8801712345678. */
+  /** International number without "+", e.g. 8801845664136. */
   whatsapp: string | null;
+  /** E.164 phone number for direct `tel:` links, e.g. +8801845664136. */
+  phone?: string | null;
+  /** Human-readable phone number label. */
+  phoneDisplay?: string | null;
   messenger: string | null;
 }
 
@@ -80,7 +84,26 @@ export function ContactLauncherButton({ channels, storeName }: { channels: Conta
                 </span>
                 <span>
                   <span className="block text-sm font-semibold text-slate-900">WhatsApp</span>
-                  <span className="block text-[11px] text-slate-500">Message us on WhatsApp</span>
+                  <span className="block text-[11px] text-slate-500">
+                    {channels.phoneDisplay || "Message us on WhatsApp"}
+                  </span>
+                </span>
+              </a>
+            )}
+            {channels.phone && (
+              <a
+                href={`tel:${channels.phone}`}
+                onClick={() => setOpen(false)}
+                className="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-slate-100 transition-colors"
+              >
+                <span className="w-10 h-10 rounded-full bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <PhoneCall className="w-4 h-4" />
+                </span>
+                <span>
+                  <span className="block text-sm font-semibold text-slate-900">Call us</span>
+                  <span className="block text-[11px] font-mono text-slate-500">
+                    {channels.phoneDisplay || channels.phone}
+                  </span>
                 </span>
               </a>
             )}
